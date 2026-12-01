@@ -1,5 +1,5 @@
 import { computeOrbitLayout, layoutQuoteMoons } from './layout.js';
-import { formatCount } from './parser.js';
+import { formatCount, pluralise } from './parser.js';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
@@ -67,7 +67,7 @@ export class OrbitMapRenderer {
     this.layerCentre = svgNode.querySelector('#layer-centre');
 
     this.transform = { x: 0, y: 0, scale: 1 };
-    this.minScale = 0.25;
+    this.minScale = 0.16;
     this.maxScale = 3.5;
     this.layout = null;
     this.hoveredQuoteIndex = -1;
@@ -80,16 +80,22 @@ export class OrbitMapRenderer {
     this.labelGroupEls = [];
     this.replyNodeEls = [];
     this.replyLinkEls = [];
+    this.radialScaleEl = null;
 
     this._drag = null;
     this._bindPanZoom();
     this.renderIdleReticle();
   }
 
+  isMobileOverview() {
+    return window.matchMedia('(max-width: 640px)').matches;
+  }
+
   _bindPanZoom() {
     this.svg.addEventListener(
       'wheel',
       (e) => {
+        if (this.isMobileOverview()) return;
         e.preventDefault();
         const r = this.svg.getBoundingClientRect();
         this.zoomAround(e.clientX - r.left, e.clientY - r.top, e.deltaY < 0 ? 1.14 : 1 / 1.14);
@@ -98,7 +104,8 @@ export class OrbitMapRenderer {
     );
 
     this.svg.addEventListener('pointerdown', (e) => {
-      if (e.button !== 0 || e.target.closest('.quote-node, .reply-node, .centre-card')) return;
+      if (this.isMobileOverview()) return;
+      if (e.button !== 0 || e.target.closest('.quote-node, .quote-label-group, .reply-node, .centre-card')) return;
       this._drag = {
         id: e.pointerId,
         sx: e.clientX,
@@ -151,8 +158,9 @@ export class OrbitMapRenderer {
       this._applyTransform();
       return;
     }
-    const { bounds } = this.layout;
-    const pad = w < 520 ? 18 : 38;
+    const mobile = this.isMobileOverview();
+    const bounds = mobile && this.layout.circleBounds ? this.layout.circleBounds : this.layout.bounds;
+    const pad = mobile ? 10 : 34;
     const scale = Math.min(
       1.35,
       Math.max(this.minScale, Math.min((w - pad * 2) / bounds.width, (h - pad * 2) / bounds.height)),
@@ -196,6 +204,7 @@ export class OrbitMapRenderer {
     this.labelGroupEls = [];
     this.replyNodeEls = [];
     this.replyLinkEls = [];
+    this.radialScaleEl = null;
     this.hideTooltip();
   }
 
@@ -226,6 +235,17 @@ export class OrbitMapRenderer {
   render(threadState, { animate = true } = {}) {
     this.clearAll();
     this.hoveredQuoteIndex = -1;
+    const mobile = this.isMobileOverview();
+    if (mobile) {
+      this.svg.setAttribute('aria-hidden', 'true');
+      this.svg.removeAttribute('role');
+      this.svg.removeAttribute('tabindex');
+    } else {
+      this.svg.removeAttribute('aria-hidden');
+      this.svg.setAttribute('role', 'application');
+      this.svg.setAttribute('tabindex', '0');
+    }
+
     const rect = this.stage.getBoundingClientRect();
     const layout = computeOrbitLayout(threadState, {
       stageWidth: rect.width || 1072,
@@ -234,11 +254,88 @@ export class OrbitMapRenderer {
     this.layout = layout;
 
     this._renderReticle(layout);
-    this._renderInnerHalo(layout, threadState);
-    this._renderQuoteOrbits(layout, { animate });
-    this._renderCentreCard(layout, threadState);
+    this._renderInnerHalo(layout, threadState, { mobile });
+    this._renderQuoteOrbits(layout, { animate, mobile });
+    if (!mobile) this._renderRadialScale(layout);
+    this._renderCentreCard(layout, threadState, { mobile });
     this.fitToStage();
     this._applyHighlightState();
+  }
+
+  _renderRadialScale(layout) {
+    const rs = layout.radialScale;
+    if (!rs) return;
+    const g = svgEl('g', { class: 'radial-scale', 'data-role': 'radial-scale' });
+
+    // Solid scale spoke along south axis between first and outermost quote ring
+    g.appendChild(
+      svgEl('line', {
+        x1: 0,
+        y1: rs.startY.toFixed(1),
+        x2: 0,
+        y2: rs.endY.toFixed(1),
+        class: 'radial-scale-axis',
+      }),
+    );
+
+    // Fine perpendicular ticks at every quote ring
+    for (const tick of rs.ticks) {
+      const half = tick.isMajor ? 6 : 3.2;
+      g.appendChild(
+        svgEl('line', {
+          x1: (-half).toFixed(1),
+          y1: tick.r.toFixed(1),
+          x2: half.toFixed(1),
+          y2: tick.r.toFixed(1),
+          class: tick.isMajor ? 'radial-scale-tick is-major' : 'radial-scale-tick',
+        }),
+      );
+    }
+
+    // Subtle outward chevron at the outermost ring
+    const tipY = rs.endY;
+    g.appendChild(
+      svgEl('path', {
+        d: `M -4 ${(tipY - 5).toFixed(1)} L 0 ${tipY.toFixed(1)} L 4 ${(tipY - 5).toFixed(1)}`,
+        class: 'radial-scale-arrow',
+      }),
+    );
+
+    const fontPx = (11.2 * rs.scaleFactor).toFixed(1);
+    for (const [text, rect, role] of [
+      ['quietest', rs.quietRect, 'scale-quietest'],
+      ['loudest', rs.loudRect, 'scale-loudest'],
+    ]) {
+      const pill = svgEl('g', { class: 'radial-scale-label-group', 'data-role': role });
+      pill.appendChild(
+        svgEl('rect', {
+          x: rect.x.toFixed(1),
+          y: rect.y.toFixed(1),
+          width: rect.w.toFixed(1),
+          height: rect.h.toFixed(1),
+          rx: Math.round(3 * rs.scaleFactor),
+          class: 'radial-scale-pill',
+        }),
+      );
+      pill.appendChild(
+        svgEl(
+          'text',
+          {
+            x: 0,
+            y: (rect.y + rect.h / 2).toFixed(1),
+            'text-anchor': 'middle',
+            'dominant-baseline': 'central',
+            class: 'radial-scale-text',
+            style: `font-size:${fontPx}px`,
+          },
+          text,
+        ),
+      );
+      g.appendChild(pill);
+    }
+
+    this.layerRings.appendChild(g);
+    this.radialScaleEl = g;
   }
 
   _renderReticle(layout) {
@@ -268,7 +365,7 @@ export class OrbitMapRenderer {
     }
   }
 
-  _renderInnerHalo(layout, threadState) {
+  _renderInnerHalo(layout, threadState, { mobile = false } = {}) {
     const { halo } = layout;
     const ringR = halo.isEmpty ? halo.innerR : halo.outerR;
 
@@ -291,33 +388,35 @@ export class OrbitMapRenderer {
           x2: (Math.cos(rad) * (ringR + 4)).toFixed(1),
           y2: (Math.sin(rad) * (ringR + 4)).toFixed(1),
           stroke: 'var(--accent-reply)',
-          'stroke-opacity': '0.5',
+          'stroke-opacity': '0.55',
           'stroke-width': '1',
         }),
       );
     }
 
-    const reported = threadState.root?.counts?.replies || 0;
-    const loaded = threadState.replyTree?.loadedCount || 0;
-    const caption = halo.isEmpty
-      ? 'No direct replies'
-      : reported > loaded
-        ? `${formatCount(reported)} replies (${formatCount(loaded)} shown)`
-        : `${formatCount(loaded)} ${loaded === 1 ? 'reply' : 'replies'}`;
+    if (!mobile) {
+      const reported = threadState.root?.counts?.replies || 0;
+      const loaded = threadState.replyTree?.loadedCount || 0;
+      const caption = halo.isEmpty
+        ? 'No direct replies'
+        : reported > loaded
+          ? `${formatCount(reported)} replies (${formatCount(loaded)} shown)`
+          : `${formatCount(loaded)} ${pluralise(loaded, 'reply', 'replies')}`;
 
-    const ls = Math.min(1.3, layout.labelScale);
-    const pillW = Math.round(caption.length * 6.1 * ls + 14);
-    const pillH = Math.round(18 * ls);
-    const g = svgEl('g', { 'data-role': 'inner-halo-label', transform: `translate(0 ${(-ringR).toFixed(1)})` });
-    g.appendChild(svgEl('rect', { x: (-pillW / 2).toFixed(1), y: (-pillH / 2).toFixed(1), width: pillW, height: pillH, rx: 3, class: 'halo-label-bg' }));
-    g.appendChild(
-      svgEl(
-        'text',
-        { x: 0, y: 0, 'text-anchor': 'middle', 'dominant-baseline': 'central', class: 'halo-label', style: `font-size:${(11 * ls).toFixed(1)}px` },
-        caption,
-      ),
-    );
-    this.layerRings.appendChild(g);
+      const ls = Math.min(1.5, layout.labelScale * 0.88);
+      const pillW = Math.round(caption.length * 6.5 * ls + 16);
+      const pillH = Math.round(20 * ls);
+      const g = svgEl('g', { 'data-role': 'inner-halo-label', transform: `translate(0 ${(-ringR).toFixed(1)})` });
+      g.appendChild(svgEl('rect', { x: (-pillW / 2).toFixed(1), y: (-pillH / 2).toFixed(1), width: pillW, height: pillH, rx: 3, class: 'halo-label-bg' }));
+      g.appendChild(
+        svgEl(
+          'text',
+          { x: 0, y: 0, 'text-anchor': 'middle', 'dominant-baseline': 'central', class: 'halo-label', style: `font-size:${(11.5 * ls).toFixed(1)}px` },
+          caption,
+        ),
+      );
+      this.layerRings.appendChild(g);
+    }
 
     for (const l of halo.links) {
       const line = svgEl('line', { x1: l.x1.toFixed(1), y1: l.y1.toFixed(1), x2: l.x2.toFixed(1), y2: l.y2.toFixed(1), class: 'reply-link' });
@@ -327,37 +426,42 @@ export class OrbitMapRenderer {
 
     for (const pos of halo.nodes) {
       const post = pos.node.post;
-      const ng = svgEl('g', {
+      const attrs = {
         class: 'reply-node',
         transform: `translate(${pos.x.toFixed(1)} ${pos.y.toFixed(1)})`,
-        tabindex: '0',
-        role: 'button',
-        'aria-label': `Reply by @${post.author.handle}: ${post.text.slice(0, 80)}`,
-      });
-      ng.appendChild(svgEl('circle', { r: Math.max(7, pos.dotR + 3.5), fill: 'transparent' }));
+      };
+      if (!mobile) {
+        attrs.tabindex = '0';
+        attrs.role = 'button';
+        attrs['aria-label'] = `Reply by @${post.author.handle}: ${post.text.slice(0, 80)}`;
+      }
+      const ng = svgEl('g', attrs);
+      if (!mobile) ng.appendChild(svgEl('circle', { r: Math.max(7, pos.dotR + 3.5), fill: 'transparent' }));
       ng.appendChild(svgEl('circle', { r: pos.dotR.toFixed(1), class: 'reply-dot' }));
 
-      const showTip = () => this.showTooltipForPost(post, pos.x, pos.y, { kind: 'Reply' });
-      ng.addEventListener('pointerenter', showTip);
-      ng.addEventListener('pointerleave', () => this.hideTooltip());
-      ng.addEventListener('focus', showTip);
-      ng.addEventListener('blur', () => this.hideTooltip());
-      ng.addEventListener('click', (e) => {
-        e.stopPropagation();
-        this.callbacks.onSelectReply(pos.node);
-      });
-      ng.addEventListener('keydown', (e) => {
-        if (e.key === 'Enter' || e.key === ' ') {
-          e.preventDefault();
+      if (!mobile) {
+        const showTip = () => this.showTooltipForPost(post, pos.x, pos.y, { kind: 'Reply' });
+        ng.addEventListener('pointerenter', showTip);
+        ng.addEventListener('pointerleave', () => this.hideTooltip());
+        ng.addEventListener('focus', showTip);
+        ng.addEventListener('blur', () => this.hideTooltip());
+        ng.addEventListener('click', (e) => {
+          e.stopPropagation();
           this.callbacks.onSelectReply(pos.node);
-        }
-      });
+        });
+        ng.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            this.callbacks.onSelectReply(pos.node);
+          }
+        });
+      }
       this.layerReplies.appendChild(ng);
       this.replyNodeEls.push(ng);
     }
   }
 
-  _renderQuoteOrbits(layout, { animate }) {
+  _renderQuoteOrbits(layout, { animate, mobile = false }) {
     const count = layout.quotes.length;
     const { labelScale } = layout;
 
@@ -366,13 +470,22 @@ export class OrbitMapRenderer {
       const post = ql.quote.post;
       const stagger = Math.min(i * 22, 420);
       const circ = Math.round(2 * Math.PI * ql.orbitR);
+      const isMajor = i === 0 || i === count - 1 || (i + 1) % 5 === 0;
 
       const ring = svgEl('circle', {
         cx: 0,
         cy: 0,
         r: ql.orbitR.toFixed(1),
-        class: ['quote-ring', i === count - 1 ? 'is-outermost' : '', animate ? 'ring-draw' : ''].filter(Boolean).join(' '),
+        class: [
+          'quote-ring',
+          isMajor ? 'is-major' : 'is-minor',
+          i === count - 1 ? 'is-outermost' : '',
+          animate ? 'ring-draw' : '',
+        ]
+          .filter(Boolean)
+          .join(' '),
         'data-quote-index': i,
+        'data-ring-tier': isMajor ? 'major' : 'minor',
         style: animate ? `--ring-len:${circ};--ring-delay:${stagger}ms` : undefined,
       });
       this.layerRings.appendChild(ring);
@@ -392,17 +505,20 @@ export class OrbitMapRenderer {
       clip.appendChild(svgEl('circle', { cx: 0, cy: 0, r: (ql.nodeR - 1.5).toFixed(1) }));
       this.defs.appendChild(clip);
 
-      const nodeG = svgEl('g', {
+      const nodeAttrs = {
         class: animate ? 'quote-node node-settle' : 'quote-node',
         transform: `translate(${ql.x.toFixed(1)} ${ql.y.toFixed(1)})`,
-        tabindex: '0',
-        role: 'button',
         'data-quote-index': i,
         'data-score': post.score,
         'data-handle': post.author.handle,
-        'aria-label': `Orbit ${ql.quote.rank} of ${count}: @${post.author.handle}, score ${post.score}, ${post.counts.replies} ${post.counts.replies === 1 ? 'reply' : 'replies'}`,
         style: animate ? `--node-delay:${stagger + 90}ms` : undefined,
-      });
+      };
+      if (!mobile) {
+        nodeAttrs.tabindex = '0';
+        nodeAttrs.role = 'button';
+        nodeAttrs['aria-label'] = `Orbit ${ql.quote.rank} of ${count}: @${post.author.handle}, score ${post.score}, ${post.counts.replies} ${pluralise(post.counts.replies, 'reply', 'replies')}`;
+      }
+      const nodeG = svgEl('g', nodeAttrs);
       nodeG.appendChild(svgEl('circle', { r: (ql.nodeR + 4.5).toFixed(1), class: 'quote-focus-ring' }));
       nodeG.appendChild(svgEl('circle', { r: ql.nodeR.toFixed(1), class: 'quote-halo' }));
       nodeG.appendChild(svgEl('circle', { r: (ql.nodeR - 1.5).toFixed(1), class: 'quote-fallback-fill' }));
@@ -433,55 +549,85 @@ export class OrbitMapRenderer {
         this.setHoveredQuote(-1);
         this.callbacks.onHoverQuote(-1);
       };
-      nodeG.addEventListener('pointerenter', onEnter);
-      nodeG.addEventListener('pointerleave', onLeave);
-      nodeG.addEventListener('focus', onEnter);
-      nodeG.addEventListener('blur', () => {
-        if (this.hoveredQuoteIndex === i) onLeave();
-      });
-      nodeG.addEventListener('click', (e) => {
-        e.stopPropagation();
-        this.callbacks.onSelectQuote(i);
-      });
-      nodeG.addEventListener('keydown', (e) => {
-        if (e.key === 'Enter' || e.key === ' ') {
-          e.preventDefault();
+
+      if (!mobile) {
+        nodeG.addEventListener('pointerenter', onEnter);
+        nodeG.addEventListener('pointerleave', onLeave);
+        nodeG.addEventListener('focus', onEnter);
+        nodeG.addEventListener('blur', () => {
+          if (this.hoveredQuoteIndex === i) onLeave();
+        });
+        nodeG.addEventListener('click', (e) => {
+          e.stopPropagation();
           this.callbacks.onSelectQuote(i);
-        }
-      });
+        });
+        nodeG.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            this.callbacks.onSelectQuote(i);
+          }
+        });
+      }
 
       this.layerQuotes.appendChild(nodeG);
       this.quoteNodeEls.push(nodeG);
 
-      const labelG = svgEl('g', {
-        class: animate ? 'quote-label-group node-settle' : 'quote-label-group',
-        'data-quote-index': i,
-        'data-label-visible': ql.labelVisible ? 'true' : 'false',
-        style: animate ? `--node-delay:${stagger + 130}ms` : undefined,
-      });
-      if (!ql.labelVisible) labelG.setAttribute('opacity', '0');
+      if (!mobile) {
+        const fullHandle = `@${post.author.handle}`;
+        const labelG = svgEl('g', {
+          class: animate ? 'quote-label-group node-settle' : 'quote-label-group',
+          'data-quote-index': i,
+          'data-label-visible': ql.labelVisible ? 'true' : 'false',
+          title: fullHandle,
+          style: animate ? `--node-delay:${stagger + 130}ms` : undefined,
+        });
+        if (!ql.labelVisible) labelG.setAttribute('opacity', '0');
 
-      const lb = ql.labelBox;
-      const padX = Math.round(6 * labelScale);
-      labelG.appendChild(
-        svgEl('rect', { x: lb.x.toFixed(1), y: lb.y.toFixed(1), width: lb.w.toFixed(1), height: lb.h.toFixed(1), rx: Math.round(4 * labelScale), class: 'quote-label-pill' }),
-      );
-      labelG.appendChild(
-        svgEl(
-          'text',
-          { x: (lb.x + padX).toFixed(1), y: (lb.y + lb.h / 2).toFixed(1), 'dominant-baseline': 'central', class: 'quote-label-handle', style: `font-size:${(11.5 * labelScale).toFixed(1)}px` },
-          ql.handleText,
-        ),
-      );
-      labelG.appendChild(
-        svgEl(
-          'text',
-          { x: (lb.x + lb.w - padX).toFixed(1), y: (lb.y + lb.h / 2).toFixed(1), 'text-anchor': 'end', 'dominant-baseline': 'central', class: 'quote-label-score', style: `font-size:${(10.5 * labelScale).toFixed(1)}px` },
-          ql.scoreText,
-        ),
-      );
-      this.layerLabels.appendChild(labelG);
-      this.labelGroupEls.push(labelG);
+        labelG.appendChild(svgEl('title', {}, `${fullHandle} (engagement score ${formatCount(post.score)})`));
+
+        const lb = ql.labelBox;
+        const padX = Math.round(7 * labelScale);
+        labelG.appendChild(
+          svgEl('rect', { x: lb.x.toFixed(1), y: lb.y.toFixed(1), width: lb.w.toFixed(1), height: lb.h.toFixed(1), rx: Math.round(4 * labelScale), class: 'quote-label-pill' }),
+        );
+        labelG.appendChild(
+          svgEl(
+            'text',
+            {
+              x: (lb.x + padX).toFixed(1),
+              y: (lb.y + lb.h / 2).toFixed(1),
+              'dominant-baseline': 'central',
+              class: 'quote-label-handle',
+              title: fullHandle,
+              style: `font-size:${(12.2 * labelScale).toFixed(1)}px`,
+            },
+            ql.handleText,
+          ),
+        );
+        labelG.appendChild(
+          svgEl(
+            'text',
+            {
+              x: (lb.x + lb.w - padX).toFixed(1),
+              y: (lb.y + lb.h / 2).toFixed(1),
+              'text-anchor': 'end',
+              'dominant-baseline': 'central',
+              class: 'quote-label-score',
+              title: `Engagement score: ${formatCount(post.score)}`,
+              style: `font-size:${(11.5 * labelScale).toFixed(1)}px`,
+            },
+            ql.scoreText,
+          ),
+        );
+        labelG.addEventListener('pointerenter', onEnter);
+        labelG.addEventListener('pointerleave', onLeave);
+        labelG.addEventListener('click', (e) => {
+          e.stopPropagation();
+          this.callbacks.onSelectQuote(i);
+        });
+        this.layerLabels.appendChild(labelG);
+        this.labelGroupEls.push(labelG);
+      }
     }
   }
 
@@ -509,7 +655,7 @@ export class OrbitMapRenderer {
     if (group) this._populateMoonGroup(group, ql);
   }
 
-  _renderCentreCard(layout, threadState) {
+  _renderCentreCard(layout, threadState, { mobile = false } = {}) {
     const root = threadState.root;
     if (!root) return;
 
@@ -521,10 +667,12 @@ export class OrbitMapRenderer {
     });
 
     const card = el('div', `centre-card${this.centreSelected ? ' is-selected' : ''}`);
-    card.setAttribute('role', 'button');
-    card.setAttribute('tabindex', '0');
     card.setAttribute('data-role', 'centre-post');
-    card.setAttribute('aria-label', `Original post by ${root.author.displayName} (@${root.author.handle}). Press Enter to inspect.`);
+    if (!mobile) {
+      card.setAttribute('role', 'button');
+      card.setAttribute('tabindex', '0');
+      card.setAttribute('aria-label', `Original post by ${root.author.displayName} (@${root.author.handle}). Press Enter to inspect.`);
+    }
 
     const authorRow = el('div', 'centre-author');
     if (root.author.avatar) {
@@ -544,29 +692,31 @@ export class OrbitMapRenderer {
     if (embedLabel) card.appendChild(el('span', 'centre-media-chip', embedLabel));
 
     const countsRow = el('div', 'centre-counts');
-    for (const [val, lbl] of [
-      [root.counts.likes, 'likes'],
-      [root.counts.reposts, 'reposts'],
-      [root.counts.replies, 'replies'],
-      [root.counts.quotes, 'quotes'],
+    for (const [val, sing, plur] of [
+      [root.counts.likes, 'like', 'likes'],
+      [root.counts.reposts, 'repost', 'reposts'],
+      [root.counts.replies, 'reply', 'replies'],
+      [root.counts.quotes, 'quote', 'quotes'],
     ]) {
       const s = el('span');
-      s.append(el('b', '', formatCount(val)), ` ${lbl}`);
+      s.append(el('b', '', formatCount(val)), ` ${pluralise(val, sing, plur)}`);
       countsRow.appendChild(s);
     }
     card.appendChild(countsRow);
 
-    const open = (e) => {
-      e.stopPropagation();
-      this.callbacks.onSelectCentre();
-    };
-    card.addEventListener('click', open);
-    card.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter' || e.key === ' ') {
-        e.preventDefault();
-        open(e);
-      }
-    });
+    if (!mobile) {
+      const open = (e) => {
+        e.stopPropagation();
+        this.callbacks.onSelectCentre();
+      };
+      card.addEventListener('click', open);
+      card.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          open(e);
+        }
+      });
+    }
 
     fo.appendChild(card);
     this.layerCentre.appendChild(fo);
@@ -611,6 +761,9 @@ export class OrbitMapRenderer {
     });
     for (const node of [...this.replyNodeEls, ...this.replyLinkEls]) {
       node.classList.toggle('is-dimmed', hasActive);
+    }
+    if (this.radialScaleEl) {
+      this.radialScaleEl.classList.toggle('is-dimmed', hasActive);
     }
   }
 

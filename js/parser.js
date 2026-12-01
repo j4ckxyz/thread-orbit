@@ -117,6 +117,25 @@ export function formatCount(n) {
   return numFmt.format(Number(n) || 0);
 }
 
+export function pluralise(count, singular, plural = `${singular}s`) {
+  return Number(count) === 1 ? singular : plural;
+}
+
+export function formatCountWithUnit(count, singular, plural = `${singular}s`) {
+  const n = Math.max(0, Number(count) || 0);
+  return `${formatCount(n)} ${pluralise(n, singular, plural)}`;
+}
+
+export function formatRepliesHeading(directReported, loadedTotal = 0, loadedDirect = 0) {
+  const direct = Math.max(0, Number(directReported) || 0, Number(loadedDirect) || 0);
+  const total = Math.max(0, Number(loadedTotal) || 0);
+  const directBase = Math.max(0, Number(loadedDirect) || 0);
+  const nested = Math.max(0, total - directBase);
+  if (direct === 0 && total === 0) return 'Replies';
+  if (nested > 0) return `Replies (${formatCount(direct)} direct, ${formatCount(nested)} nested)`;
+  return `Replies (${formatCount(direct)} direct)`;
+}
+
 export function formatTimestamp(iso) {
   if (!iso) return '';
   const d = new Date(iso);

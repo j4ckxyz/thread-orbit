@@ -1,4 +1,11 @@
-import { formatCount, formatTimestamp, parseFacetSegments } from './parser.js';
+import {
+  formatCount,
+  formatCountWithUnit,
+  formatRepliesHeading,
+  formatTimestamp,
+  parseFacetSegments,
+  pluralise,
+} from './parser.js';
 
 function h(tag, className = '', text = '') {
   const el = document.createElement(tag);
@@ -137,10 +144,17 @@ function renderEmbed(embed, skipQuotedUri = '') {
   return null;
 }
 
-function renderReplyList(nodes) {
-  const ul = h('ul', 'reply-tree');
+function renderReplyList(nodes, parentHandle = '', depth = 1) {
+  const ul = h('ul', depth > 1 ? 'reply-tree reply-tree-nested' : 'reply-tree');
   for (const node of nodes) {
+    const itemDepth = node.depth || depth;
     const li = h('li', 'reply-item');
+    li.setAttribute('data-depth', String(itemDepth));
+
+    if (itemDepth > 1 && parentHandle) {
+      li.appendChild(h('div', 'reply-context', `Replying to @${parentHandle}`));
+    }
+
     const head = h('div', 'reply-head');
     if (node.post.author.avatar) {
       const av = h('img', 'reply-avatar');
@@ -163,13 +177,15 @@ function renderReplyList(nodes) {
     link.href = node.post.url;
     link.target = '_blank';
     link.rel = 'noopener noreferrer';
-    foot.append(h('span', '', `${formatCount(lk)} ${lk === 1 ? 'like' : 'likes'}`), link);
+    foot.append(h('span', '', formatCountWithUnit(lk, 'like')), link);
 
     li.append(head, body, foot);
-    if (node.children?.length) li.appendChild(renderReplyList(node.children));
+    if (node.children?.length) {
+      li.appendChild(renderReplyList(node.children, node.post.author.handle, itemDepth + 1));
+    }
     if (node.moreReplies > 0) {
       const p = h('p', 'reply-more-note');
-      const a = h('a', '', `${formatCount(node.moreReplies)} more ${node.moreReplies === 1 ? 'reply' : 'replies'} on Bluesky`);
+      const a = h('a', '', `${formatCount(node.moreReplies)} more ${pluralise(node.moreReplies, 'reply', 'replies')} on Bluesky`);
       a.href = node.post.url;
       a.target = '_blank';
       a.rel = 'noopener noreferrer';
@@ -186,15 +202,68 @@ export class OrbitUiRenderer {
     this.callbacks = callbacks;
     this.ledgerCount = document.getElementById('ledger-count');
     this.ledgerNotice = document.getElementById('ledger-notice');
+    this.ledgerTopBtn = document.getElementById('ledger-top-btn');
+    this.ledgerTopHandle = document.getElementById('ledger-top-handle');
+    this.ledgerTopScore = document.getElementById('ledger-top-score');
+    this.ledgerColHead = document.getElementById('ledger-col-head');
+    this.ledgerScrollShell = document.getElementById('ledger-scroll-shell');
+    this.ledgerListWrap = document.getElementById('ledger-list-wrap');
     this.ledgerList = document.getElementById('ledger-list');
     this.ledgerEmpty = document.getElementById('ledger-empty');
+
+    this.mobileSummary = document.getElementById('mobile-thread-summary');
+    this.mobileRepliesBtn = document.getElementById('mobile-replies-btn');
+    this.mobileRepliesCount = document.getElementById('mobile-replies-count');
+    this.mobileRepliesSub = document.getElementById('mobile-replies-sub');
+    this.mobileQuotesLink = document.getElementById('mobile-quotes-link');
+    this.mobileQuotesCount = document.getElementById('mobile-quotes-count');
+
     this.inspectorPanel = document.getElementById('inspector-panel');
+    this.inspectorSelectionBar = document.getElementById('inspector-selection-bar');
+    this.inspectorBodyWrap = document.getElementById('inspector-body-wrap');
     this.inspectorBody = document.getElementById('inspector-body');
     this.inspectorRankBadge = document.getElementById('inspector-rank-badge');
     this.inspectorPrevBtn = document.getElementById('inspector-prev-btn');
     this.inspectorNextBtn = document.getElementById('inspector-next-btn');
     this.mobileBackdrop = document.getElementById('mobile-sheet-backdrop');
     this.rowEls = [];
+
+    this._bindStaticEvents();
+  }
+
+  _bindStaticEvents() {
+    this.ledgerTopBtn?.addEventListener('click', () => {
+      this.callbacks.onSelectTopQuote?.();
+    });
+    this.mobileRepliesBtn?.addEventListener('click', () => {
+      this.callbacks.onSelectCentre?.();
+    });
+    this.mobileQuotesLink?.addEventListener('click', (e) => {
+      const target = document.getElementById('ledger-panel');
+      if (target) {
+        e.preventDefault();
+        target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
+    });
+    this.ledgerListWrap?.addEventListener('scroll', () => {
+      this._syncScrollCue(this.ledgerListWrap, this.ledgerScrollShell);
+    }, { passive: true });
+    this.inspectorBody?.addEventListener('scroll', () => {
+      this._syncScrollCue(this.inspectorBody, this.inspectorBodyWrap);
+    }, { passive: true });
+  }
+
+  _syncScrollCue(scroller, shell) {
+    if (!scroller || !shell) return;
+    const style = window.getComputedStyle(scroller);
+    const canScroll = style.overflowY === 'auto' || style.overflowY === 'scroll';
+    const hasMore = canScroll && scroller.scrollHeight > scroller.clientHeight + 4 && scroller.scrollTop + scroller.clientHeight < scroller.scrollHeight - 6;
+    shell.classList.toggle('has-more-below', hasMore);
+  }
+
+  updateScrollCues() {
+    this._syncScrollCue(this.ledgerListWrap, this.ledgerScrollShell);
+    this._syncScrollCue(this.inspectorBody, this.inspectorBodyWrap);
   }
 
   renderLedger(threadState) {
@@ -204,16 +273,29 @@ export class OrbitUiRenderer {
     if (!threadState) {
       this.ledgerCount.textContent = '';
       this.ledgerNotice.hidden = true;
+      this.ledgerTopBtn.hidden = true;
+      this.ledgerColHead.hidden = true;
+      if (this.mobileSummary) this.mobileSummary.hidden = true;
       this.ledgerEmpty.hidden = false;
       this.ledgerEmpty.textContent =
         'Paste a Bluesky post URL above or open the example to list its quote orbits from innermost to outermost.';
+      this.updateScrollCues();
       return;
     }
 
-    const { quotes, meta } = threadState;
+    const { quotes, meta, root } = threadState;
     const n = quotes.length;
+    const directReplies = root?.counts?.replies || 0;
+
+    if (this.mobileSummary) {
+      this.mobileSummary.hidden = false;
+      this.mobileRepliesCount.textContent = `${formatCount(directReplies)} direct ${pluralise(directReplies, 'reply', 'replies')}`;
+      this.mobileRepliesSub.textContent = directReplies > 0 ? 'Read reply tree' : 'Inspect original post';
+      this.mobileQuotesCount.textContent = formatCountWithUnit(n, 'quote');
+    }
+
     this.ledgerCount.textContent =
-      n === 0 ? '0 quotes' : `${formatCount(n)} ${n === 1 ? 'quote' : 'quotes'}, ascending`;
+      n === 0 ? '0 quotes' : `${formatCountWithUnit(n, 'quote')}, ascending`;
 
     const notes = [];
     if (meta.sampled) {
@@ -222,17 +304,30 @@ export class OrbitUiRenderer {
       notes.push(`Showing ${formatCount(meta.visualisedQuotes)} quotes from the first ${formatCount(meta.fetchedQuotes)} fetched.`);
     }
     if (meta.unavailableQuotes > 0) {
-      notes.push(`${formatCount(meta.unavailableQuotes)} ${meta.unavailableQuotes === 1 ? 'quote' : 'quotes'} unavailable (deleted or blocked).`);
+      notes.push(`${formatCountWithUnit(meta.unavailableQuotes, 'quote')} unavailable (deleted or blocked).`);
     }
     this.ledgerNotice.textContent = notes.join(' ');
     this.ledgerNotice.hidden = notes.length === 0;
 
     if (n === 0) {
+      this.ledgerTopBtn.hidden = true;
+      this.ledgerColHead.hidden = true;
       this.ledgerEmpty.hidden = false;
       this.ledgerEmpty.textContent =
         'This post has no public quote posts yet. Direct replies still appear around the centre.';
+      this.updateScrollCues();
       return;
     }
+
+    const topQuote = quotes[n - 1];
+    this.ledgerTopBtn.hidden = false;
+    this.ledgerTopHandle.textContent = `@${topQuote.post.author.handle}`;
+    this.ledgerTopScore.textContent = `Score ${formatCount(topQuote.post.score)}`;
+    this.ledgerTopBtn.setAttribute(
+      'aria-label',
+      `Jump to most engaged quote: @${topQuote.post.author.handle}, engagement score ${formatCount(topQuote.post.score)}`,
+    );
+    this.ledgerColHead.hidden = false;
 
     this.ledgerEmpty.hidden = true;
     const maxScore = Math.max(1, ...quotes.map((q) => q.post.score));
@@ -268,9 +363,11 @@ export class OrbitUiRenderer {
 
       const stats = h('span', 'ledger-stats');
       const rc = q.post.counts.replies;
+      const scoreEl = h('span', 'ledger-score', formatCount(q.post.score));
+      scoreEl.title = `Engagement score: ${formatCount(q.post.score)}`;
       stats.append(
-        h('span', 'ledger-score', formatCount(q.post.score)),
-        h('span', rc === 0 ? 'ledger-replies is-zero' : 'ledger-replies', rc === 0 ? '0 replies' : `${formatCount(rc)} ${rc === 1 ? 'reply' : 'replies'}`),
+        scoreEl,
+        h('span', rc === 0 ? 'ledger-replies is-zero' : 'ledger-replies', formatCountWithUnit(rc, 'reply', 'replies')),
       );
 
       btn.append(h('span', 'ledger-rank', String(q.rank).padStart(2, '0')), av, main, stats);
@@ -282,6 +379,9 @@ export class OrbitUiRenderer {
       this.ledgerList.appendChild(li);
       this.rowEls.push(btn);
     });
+
+    this.updateScrollCues();
+    requestAnimationFrame(() => this.updateScrollCues());
   }
 
   setHighlightedRow(index) {
@@ -290,7 +390,10 @@ export class OrbitUiRenderer {
 
   setSelectedRow(index) {
     this.rowEls.forEach((row, i) => row.classList.toggle('is-selected', i === index));
-    if (index >= 0 && this.rowEls[index]) this.rowEls[index].scrollIntoView({ block: 'nearest' });
+    if (index >= 0 && this.rowEls[index]) {
+      this.rowEls[index].scrollIntoView({ block: 'nearest' });
+      requestAnimationFrame(() => this.updateScrollCues());
+    }
   }
 
   openInspector({ mode, post, replyTree, rank = null, totalQuotes = 0, rootUri = '', repliesLoading = false, repliesError = false }) {
@@ -300,11 +403,23 @@ export class OrbitUiRenderer {
     const isQuote = mode === 'quote';
     this.inspectorPrevBtn.hidden = !isQuote;
     this.inspectorNextBtn.hidden = !isQuote;
-    this.inspectorRankBadge.hidden = !isQuote;
+    this.inspectorSelectionBar.hidden = false;
+    this.inspectorSelectionBar.setAttribute('data-mode', mode);
+
     if (isQuote && rank !== null) {
-      this.inspectorRankBadge.textContent = `Orbit ${rank} of ${totalQuotes}`;
+      const label = `Orbit ${rank} of ${totalQuotes} · @${post.author.handle}`;
+      this.inspectorRankBadge.textContent = label;
+      this.inspectorRankBadge.title = label;
       this.inspectorPrevBtn.disabled = rank <= 1;
       this.inspectorNextBtn.disabled = rank >= totalQuotes;
+    } else if (mode === 'centre') {
+      const label = `Centre post · @${post.author.handle}`;
+      this.inspectorRankBadge.textContent = label;
+      this.inspectorRankBadge.title = label;
+    } else {
+      const label = `Direct reply · @${post.author.handle}`;
+      this.inspectorRankBadge.textContent = label;
+      this.inspectorRankBadge.title = label;
     }
 
     this.inspectorBody.textContent = '';
@@ -341,14 +456,18 @@ export class OrbitUiRenderer {
     const head = h('div', 'breakdown-head');
     head.append(h('h4', 'breakdown-title', 'Engagement score'), h('span', 'breakdown-total', formatCount(post.score)));
     const grid = h('div', 'breakdown-grid');
-    for (const [val, lbl] of [
-      [c.likes, 'Likes'],
-      [c.reposts, 'Reposts'],
-      [c.replies, 'Replies'],
-      [c.quotes, 'Quotes'],
+    for (const [val, sing, plur] of [
+      [c.likes, 'like', 'likes'],
+      [c.reposts, 'repost', 'reposts'],
+      [c.replies, 'reply', 'replies'],
+      [c.quotes, 'quote', 'quotes'],
     ]) {
       const cell = h('div', 'breakdown-cell');
-      cell.append(h('span', 'breakdown-num', formatCount(val)), h('span', 'breakdown-label', lbl));
+      cell.append(
+        h('span', 'breakdown-num', formatCount(val)),
+        ' ',
+        h('span', 'breakdown-label', pluralise(val, sing, plur)),
+      );
       grid.appendChild(cell);
     }
     box.append(
@@ -360,8 +479,12 @@ export class OrbitUiRenderer {
 
     // Reply tree
     const repSec = h('section', 'replies-section');
-    const rc = post.counts.replies;
-    repSec.appendChild(h('h4', 'replies-heading', rc > 0 ? `Replies (${formatCount(rc)})` : 'Replies'));
+    const headingText = formatRepliesHeading(
+      post.counts.replies,
+      replyTree?.loadedCount || 0,
+      replyTree?.replies?.length || 0,
+    );
+    repSec.appendChild(h('h4', 'replies-heading', headingText));
 
     if (repliesLoading) {
       repSec.appendChild(h('p', 'replies-empty', 'Loading reply thread from Bluesky...'));
@@ -370,10 +493,10 @@ export class OrbitUiRenderer {
     } else if (!replyTree?.replies?.length) {
       repSec.appendChild(h('p', 'replies-empty', mode === 'centre' ? 'No direct replies to this post yet.' : 'No replies to this quote post.'));
     } else {
-      repSec.appendChild(renderReplyList(replyTree.replies));
+      repSec.appendChild(renderReplyList(replyTree.replies, post.author.handle, 1));
       if (replyTree.moreReplies > 0) {
         const p = h('p', 'reply-more-note');
-        const a = h('a', '', `${formatCount(replyTree.moreReplies)} more ${replyTree.moreReplies === 1 ? 'reply' : 'replies'} on Bluesky`);
+        const a = h('a', '', `${formatCount(replyTree.moreReplies)} more ${pluralise(replyTree.moreReplies, 'reply', 'replies')} on Bluesky`);
         a.href = post.url;
         a.target = '_blank';
         a.rel = 'noopener noreferrer';
@@ -384,6 +507,8 @@ export class OrbitUiRenderer {
 
     this.inspectorBody.appendChild(repSec);
     this.inspectorBody.scrollTop = 0;
+    this._syncScrollCue(this.inspectorBody, this.inspectorBodyWrap);
+    requestAnimationFrame(() => this._syncScrollCue(this.inspectorBody, this.inspectorBodyWrap));
   }
 
   closeInspector() {

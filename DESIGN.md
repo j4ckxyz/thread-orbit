@@ -48,7 +48,8 @@ Both schemes are first-class and switch automatically via `prefers-color-scheme`
 | Observatory cobalt | `--accent-primary` | `#1b5aa6` | Active orbit ring, primary CTA, links, focus ring |
 | Verdigris reply | `--accent-reply` | `#17786e` | Inner reply halo, reply filaments, quote moons |
 | Oxidised copper | `--accent-quote` | `#9e4b1e` | Quote node halo, ledger score bars, breakdown score |
-| Engraved track | `--orbit-line` | `#c4d0dc` | Concentric quote orbit strokes |
+| Engraved track (minor) | `--orbit-line` | `#8499ac` | Minor concentric quote orbit strokes (2.62:1 vs canvas) |
+| Engraved track (major) | `--orbit-line-major` | `#72889e` | Innermost, every 5th, and outermost quote rings; reply tree rail (3.26:1 vs canvas) |
 | Hairline rule | `--border-hairline` | `#d0dbe5` | Panel boundaries and ledger row dividers |
 | Alert crimson | `--danger` | `#b3261e` | Inline URL validation and API error banners |
 
@@ -66,7 +67,8 @@ Both schemes are first-class and switch automatically via `prefers-color-scheme`
 | Celestial azure | `--accent-primary` | `#63a4f5` | Active orbit ring, primary CTA, links, focus ring |
 | Aquamarine reply | `--accent-reply` | `#49c2b4` | Inner reply halo, reply filaments, quote moons |
 | Warm brass | `--accent-quote` | `#e09456` | Quote node halo, ledger score bars, breakdown score |
-| Engraved track | `--orbit-line` | `#273b53` | Concentric quote orbit strokes |
+| Engraved track (minor) | `--orbit-line` | `#455d78` | Minor concentric quote orbit strokes (2.70:1 vs canvas) |
+| Engraved track (major) | `--orbit-line-major` | `#506a87` | Innermost, every 5th, and outermost quote rings; reply tree rail (3.28:1 vs canvas) |
 | Hairline rule | `--border-hairline` | `#223348` | Panel boundaries and ledger row dividers |
 | Alert coral | `--danger` | `#f0756e` | Inline URL validation and API error banners |
 
@@ -83,8 +85,9 @@ Both schemes are first-class and switch automatically via `prefers-color-scheme`
 
 ## Layout and geometry principles
 
-- **Desktop (`1440×900`):** Two-column workspace—fluid SVG orbit stage on the left, fixed `368px` right rail hosting the ranked quote ledger and slide-over post inspector. Selecting a quote highlights its full orbit ring in place without obscuring the map.
-- **Mobile (`390×844`):** Stacked top bar, compact `376px` orbit canvas with zoom/fit controls, ranked quote ledger flowing directly below, and an 80vh bottom-sheet inspector with backdrop dismissal.
+- **Desktop (`1440×900`):** Two-column workspace—fluid SVG orbit stage on the left (with a compact map-local key in the top-left corner and a south radial `quietest` → `loudest` tick scale), fixed `368px` right rail hosting the ascending quote ledger (with a "Most engaged" jump shortcut, explicit `Ring / Quote post / Score` column header, and reactive bottom scroll cue) and slide-over post inspector (cobalt-accented selection banner naming rank + handle, grammatical metric labels, 27px nested reply tree rails with elbows, and reactive bottom scroll cue). Selecting a quote highlights its full orbit ring in place without obscuring the map.
+- **Mobile (`390×844`):** Rather than shrinking 15+ labelled rings into unreadable ~5px text and 7px tap targets, viewports ≤640px honestly render the orrery as a compact (`256px`), non-interactive visual overview (rings + dots + recognisable centre) with an explanatory caption directly beneath it, hide zoom/fit chrome, and place a two-tile thread summary above the ledger (direct replies opening the centre-post inspector; quote count anchoring to the list). Every tappable control meets a `≥44×44px` hit target.
+- **Refinement trade-offs:** To keep the planisphere hairline character while meeting ≥2.5:1 ring contrast, Orbit uses `vector-effect: non-scaling-stroke` with two muted slate tones (`--orbit-line` at 2.62:1 / 2.70:1 for minor rings; `--orbit-line-major` at 3.26:1 / 3.28:1 on ring 1, every 5th ring, and the outermost ring) rather than thicker strokes, shadows, or glows. The enlarged central card (`476×286` SVG units) keeps body text ≥12px and counts ≥11px effective at `1440×900` while staying framed inside the inner halo; on mobile overview it simplifies to author + 3-line body preview so it stays recognisable at overview scale.
 - **Rank-based concentric radii:** Quote orbit radii step outward strictly by engagement rank so one viral quote cannot compress quieter quotes into an unreadable cluster.
 - **Zero-overlap label placement:** Quote nodes start on a golden-angle spiral (`137.5°`), then a two-pass solver checks label bounding boxes against the centre card, all node circles, and previously placed labels—nudging nodes along their own constant-radius ring whenever clearance is tight.
 

@@ -4,11 +4,15 @@ import test from 'node:test';
 import {
   buildCanonicalBskyUrl,
   computeEngagementScore,
+  formatCountWithUnit,
+  formatRepliesHeading,
   parseBlueskyPostInput,
   parseFacetSegments,
+  pluralise,
   sampleEvenly,
   sortQuotesAscending,
 } from '../js/parser.js';
+import { truncateHandle } from '../js/layout.js';
 
 test('accepts standard bsky.app post URLs with handles and DIDs', () => {
   const r1 = parseBlueskyPostInput(
@@ -130,4 +134,34 @@ test('builds canonical bsky.app URL and splits UTF-8 facets safely', () => {
   assert.equal(segs[0].text, 'Hi ☁️ check ');
   assert.equal(segs[1].type, 'link');
   assert.equal(segs[1].text, 'bsky.app');
+});
+
+test('pluralises engagement metrics and counts accurately', () => {
+  assert.equal(pluralise(0, 'reply', 'replies'), 'replies');
+  assert.equal(pluralise(1, 'reply', 'replies'), 'reply');
+  assert.equal(pluralise(2, 'reply', 'replies'), 'replies');
+  assert.equal(pluralise(1, 'like'), 'like');
+  assert.equal(pluralise(1, 'repost'), 'repost');
+  assert.equal(pluralise(1, 'quote'), 'quote');
+
+  assert.equal(formatCountWithUnit(1, 'reply', 'replies'), '1 reply');
+  assert.equal(formatCountWithUnit(0, 'reply', 'replies'), '0 replies');
+  assert.equal(formatCountWithUnit(1, 'like'), '1 like');
+  assert.equal(formatCountWithUnit(1, 'repost'), '1 repost');
+  assert.equal(formatCountWithUnit(1, 'quote'), '1 quote');
+  assert.equal(formatCountWithUnit(1234, 'quote'), '1,234 quotes');
+});
+
+test('formats inspector reply headings distinguishing direct and nested replies', () => {
+  assert.equal(formatRepliesHeading(0, 0, 0), 'Replies');
+  assert.equal(formatRepliesHeading(1, 1, 1), 'Replies (1 direct)');
+  assert.equal(formatRepliesHeading(1, 2, 1), 'Replies (1 direct, 1 nested)');
+  assert.equal(formatRepliesHeading(81, 166, 81), 'Replies (81 direct, 85 nested)');
+  assert.equal(formatRepliesHeading(3, 0, 0), 'Replies (3 direct)');
+});
+
+test('preserves up to 22-character handles before truncating', () => {
+  assert.equal(truncateHandle('jonathanfriedman.com', 22), '@jonathanfriedman.com');
+  assert.equal(truncateHandle('o.simardcasanova.net', 22), '@o.simardcasanova.net');
+  assert.equal(truncateHandle('very-long-account-name.bsky.social', 22), '@very-long-account-nam…');
 });

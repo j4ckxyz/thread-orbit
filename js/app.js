@@ -16,6 +16,8 @@ class OrbitApp {
     this.errorBanner = $('error-banner');
     this.errorBannerText = $('error-banner-text');
     this.landingOverlay = $('landing-overlay');
+    this.stageMapKey = $('stage-map-key');
+    this.mobileMapCaption = $('mobile-map-caption');
     this.statusReadout = $('status-readout');
 
     this.threadState = null;
@@ -34,6 +36,11 @@ class OrbitApp {
     this.ui = new OrbitUiRenderer({
       onHoverRow: (i) => this.map.setHoveredQuote(i),
       onSelectRow: (i) => this.selectQuote(i, { focusMap: true }),
+      onSelectTopQuote: () => {
+        const count = this.threadState?.quotes?.length || 0;
+        if (count > 0) this.selectQuote(count - 1, { focusMap: true });
+      },
+      onSelectCentre: () => this.selectCentre(),
     });
 
     this._applyTheme();
@@ -128,6 +135,7 @@ class OrbitApp {
         } else {
           this.map.fitToStage();
         }
+        this.ui.updateScrollCues();
       }, 140);
     });
   }
@@ -150,6 +158,12 @@ class OrbitApp {
     this.urlError.hidden = !msg;
     if (msg) this.input.setAttribute('aria-invalid', 'true');
     else this.input.removeAttribute('aria-invalid');
+  }
+
+  _setMapLoadedUi(loaded) {
+    this.landingOverlay.hidden = loaded;
+    if (this.stageMapKey) this.stageMapKey.hidden = !loaded;
+    if (this.mobileMapCaption) this.mobileMapCaption.hidden = !loaded;
   }
 
   _setStatus(text) {
@@ -212,7 +226,7 @@ class OrbitApp {
         const cached = readThreadCache(knownAtUri);
         if (cached) {
           servedFromCache = true;
-          this.landingOverlay.hidden = true;
+          this._setMapLoadedUi(true);
           this.threadState = cached;
           this.map.render(cached, { animate: false });
           this.ui.renderLedger(cached);
@@ -234,7 +248,7 @@ class OrbitApp {
           },
           onCentreReady: (c) => {
             if (servedFromCache) return;
-            this.landingOverlay.hidden = true;
+            this._setMapLoadedUi(true);
             this.threadState = {
               uri: c.uri,
               root: c.root,
@@ -273,7 +287,7 @@ class OrbitApp {
       );
 
       if (ctrl.signal.aborted) return;
-      this.landingOverlay.hidden = true;
+      this._setMapLoadedUi(true);
       this.threadState = state;
       if (servedFromCache) {
         this.map.render(state, { animate: false });
