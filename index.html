@@ -1,0 +1,206 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Orbit — Bluesky thread cartography</title>
+  <meta name="description" content="Map any Bluesky post as concentric orbits: direct replies at the centre, quote posts ringed outward by engagement.">
+  <meta name="color-scheme" content="light dark">
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none'%3E%3Ccircle cx='12' cy='12' r='10' stroke='%231b5aa6' stroke-width='1.5' stroke-opacity='.45'/%3E%3Ccircle cx='12' cy='12' r='6.2' stroke='%231b5aa6' stroke-width='1.5'/%3E%3Ccircle cx='12' cy='12' r='2.3' fill='%23132030'/%3E%3Ccircle cx='17.8' cy='7.4' r='2' fill='%239e4b1e'/%3E%3C/svg%3E">
+  <link rel="preconnect" href="https://public.api.bsky.app" crossorigin>
+  <link rel="preconnect" href="https://cdn.bsky.app" crossorigin>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible+Next:wght@400;500;600;700&family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,600;12..96,700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <a class="skip-link" href="#orbit-stage">Skip to orbit map</a>
+
+  <header class="topbar" role="banner">
+    <div class="brand">
+      <svg class="brand-mark" width="24" height="24" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+        <circle cx="12" cy="12" r="10" stroke="currentColor" stroke-width="1.25" stroke-opacity="0.35"/>
+        <circle cx="12" cy="12" r="6.5" stroke="currentColor" stroke-width="1.25" stroke-opacity="0.65"/>
+        <circle cx="12" cy="12" r="2.2" fill="currentColor"/>
+        <circle cx="17.8" cy="7.4" r="1.9" fill="var(--accent-primary)"/>
+        <circle cx="6.2" cy="15.2" r="1.5" fill="var(--accent-reply)"/>
+      </svg>
+      <a class="brand-name" href="./" aria-label="Orbit home">Orbit</a>
+    </div>
+
+    <form id="thread-form" class="url-form" novalidate>
+      <div class="input-shell">
+        <label class="sr-only" for="post-url-input">Bluesky post URL or at:// URI</label>
+        <input
+          id="post-url-input"
+          name="url"
+          type="text"
+          inputmode="url"
+          autocomplete="off"
+          spellcheck="false"
+          placeholder="https://bsky.app/profile/handle/post/rkey or at://did:..."
+          aria-describedby="url-error"
+        >
+        <button id="clear-input-btn" class="icon-btn input-clear" type="button" aria-label="Clear URL" hidden>
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+          </svg>
+        </button>
+      </div>
+      <button id="load-btn" class="btn-primary" type="submit">Map thread</button>
+      <p id="url-error" class="form-error" role="alert" hidden></p>
+    </form>
+
+    <div class="topbar-actions">
+      <button id="example-hero-btn" class="btn-chip" type="button" title="Load Atmosphere Groups launch post (13 quotes, 0 direct replies)">
+        Try the example
+      </button>
+      <button id="theme-btn" class="icon-btn theme-btn" type="button" aria-label="Switch colour theme (currently automatic)" title="Colour theme: Automatic">
+        <svg id="theme-icon-auto" width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+          <circle cx="8" cy="8" r="5.5" stroke="currentColor" stroke-width="1.4"/>
+          <path d="M8 2.5a5.5 5.5 0 0 1 0 11V2.5z" fill="currentColor"/>
+        </svg>
+        <svg id="theme-icon-light" width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true" hidden>
+          <circle cx="8" cy="8" r="3" stroke="currentColor" stroke-width="1.4"/>
+          <path d="M8 1.5v1.6M8 12.9v1.6M1.5 8h1.6M12.9 8h1.6M3.4 3.4l1.1 1.1M11.5 11.5l1.1 1.1M12.6 3.4l-1.1 1.1M4.5 11.5l-1.1 1.1" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
+        </svg>
+        <svg id="theme-icon-dark" width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true" hidden>
+          <path d="M13.2 9.8A5.5 5.5 0 0 1 6.2 2.8a5.5 5.5 0 1 0 7 7z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/>
+        </svg>
+      </button>
+    </div>
+  </header>
+
+  <div id="error-banner" class="error-banner" role="alert" hidden>
+    <span id="error-banner-text"></span>
+    <button id="retry-btn" class="btn-secondary btn-small" type="button">Retry</button>
+  </div>
+
+  <div class="workspace" id="workspace">
+    <main id="orbit-stage" class="orbit-stage" aria-label="Thread orbit map">
+      <div id="landing-overlay" class="landing-overlay">
+        <div class="landing-plate">
+          <h1 class="landing-title">Map a Bluesky thread as an orbit</h1>
+          <p class="landing-desc">
+            The original post sits at the centre, surrounded by its direct replies. Every quote post takes its own outer ring, ordered from quietest to most engaged, carrying its own replies as moons.
+          </p>
+          <div class="landing-actions">
+            <button id="landing-example-1" class="btn-primary" type="button">Try the example</button>
+            <button id="landing-example-2" class="btn-secondary" type="button">Load example with replies</button>
+          </div>
+          <p class="landing-note">
+            Reads directly from Bluesky's public API in your browser. No account or key required.
+          </p>
+        </div>
+      </div>
+
+      <svg
+        id="orbit-svg"
+        class="orbit-svg"
+        role="application"
+        aria-label="Concentric orbit map of Bluesky replies and quote posts"
+        tabindex="0"
+      >
+        <defs id="orbit-defs"></defs>
+        <g id="orbit-viewport">
+          <g id="layer-reticle"></g>
+          <g id="layer-rings"></g>
+          <g id="layer-replies"></g>
+          <g id="layer-moons"></g>
+          <g id="layer-quotes"></g>
+          <g id="layer-labels"></g>
+          <g id="layer-centre"></g>
+        </g>
+      </svg>
+
+      <div id="map-tooltip" class="map-tooltip" role="tooltip" hidden></div>
+
+      <div class="stage-hud-bottom">
+        <div id="status-readout" class="status-readout" aria-live="polite" hidden></div>
+        <div class="map-controls" role="group" aria-label="Map zoom and view controls">
+          <button id="zoom-out-btn" class="icon-btn" type="button" aria-label="Zoom out" title="Zoom out (-)">
+            <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <path d="M3.5 8h9" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+            </svg>
+          </button>
+          <button id="zoom-in-btn" class="icon-btn" type="button" aria-label="Zoom in" title="Zoom in (+)">
+            <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <path d="M8 3.5v9M3.5 8h9" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+            </svg>
+          </button>
+          <button id="fit-btn" class="btn-fit" type="button" title="Fit whole orbit map (0)">Fit</button>
+        </div>
+      </div>
+    </main>
+
+    <aside class="side-rail" id="side-rail" aria-label="Ranked quote ledger and post inspector">
+      <section id="ledger-panel" class="ledger-panel" aria-labelledby="ledger-heading">
+        <div class="ledger-header">
+          <div class="ledger-title-row">
+            <h2 id="ledger-heading" class="panel-heading">Quotes by engagement</h2>
+            <span id="ledger-count" class="ledger-count"></span>
+          </div>
+          <p id="ledger-notice" class="ledger-notice" hidden></p>
+        </div>
+
+        <div id="ledger-list-wrap" class="ledger-list-wrap">
+          <ol id="ledger-list" class="ledger-list"></ol>
+          <div id="ledger-empty" class="ledger-empty">
+            Paste a Bluesky post URL above or open the example to list its quote orbits from innermost to outermost.
+          </div>
+        </div>
+
+        <footer class="legend-block" aria-label="Orbit legend and engagement formula">
+          <div class="legend-keys">
+            <span class="legend-item">
+              <span class="legend-swatch swatch-reply" aria-hidden="true"></span>
+              Inner halo: direct replies
+            </span>
+            <span class="legend-item">
+              <span class="legend-swatch swatch-quote" aria-hidden="true"></span>
+              Outer rings: quotes, ascending
+            </span>
+          </div>
+          <p class="legend-formula">
+            Score = likes + 2&times;reposts + 3&times;replies + 2&times;quotes. Ring radius follows rank order so no single viral post compresses the rest.
+          </p>
+        </footer>
+      </section>
+
+      <section id="inspector-panel" class="inspector-panel" aria-label="Post inspector" hidden>
+        <div class="inspector-header">
+          <button id="inspector-back-btn" class="btn-back" type="button">
+            <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <path d="M10 3.5L5.5 8 10 12.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+            <span id="inspector-back-label">Back to ledger</span>
+          </button>
+          <div class="inspector-nav">
+            <button id="inspector-prev-btn" class="icon-btn" type="button" aria-label="Previous quote orbit" title="Previous quote (Left arrow)">
+              <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                <path d="M10 3.5L5.5 8 10 12.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
+            </button>
+            <span id="inspector-rank-badge" class="inspector-rank"></span>
+            <button id="inspector-next-btn" class="icon-btn" type="button" aria-label="Next quote orbit" title="Next quote (Right arrow)">
+              <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                <path d="M6 3.5L10.5 8 6 12.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
+            </button>
+            <button id="inspector-close-btn" class="icon-btn" type="button" aria-label="Close inspector" title="Close (Escape)">
+              <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                <path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+              </svg>
+            </button>
+          </div>
+        </div>
+        <div id="inspector-body" class="inspector-body"></div>
+      </section>
+    </aside>
+  </div>
+
+  <div id="mobile-sheet-backdrop" class="sheet-backdrop" hidden></div>
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>

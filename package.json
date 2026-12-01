@@ -1,0 +1,14 @@
+{
+  "name": "thread-orbit",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Orbit — a Bluesky thread as concentric orbits.",
+  "scripts": {
+    "test": "node --test test/parser.test.mjs",
+    "screenshot": "node scripts/screenshot.cjs"
+  },
+  "devDependencies": {
+    "playwright-core": "^1.51.1"
+  }
+}
