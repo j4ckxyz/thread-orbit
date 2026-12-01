@@ -98,4 +98,4 @@ npm run screenshot
 - Add a ledger filter and sort toggle (e.g. filter to quotes with replies, or search by handle/text) without changing the concentric ring ordering.
 - Support clicking any quote post inside the inspector to "re-centre" Orbit on that quote and explore its own outward quote rings.
 - Offer a one-click PNG/SVG export of the current orbit plate (including legend and timestamp) for sharing threads directly back to Bluesky.
-- Add pinch-to-zoom touch gesture handling on mobile alongside the `+` / `-` / `Fit` controls.
+- Add optional mobile drill-down: tap a ring segment to open its quote in the bottom sheet, or switch the overview into a zoomable map while keeping the list as the primary reading surface.
