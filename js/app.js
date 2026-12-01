@@ -17,6 +17,7 @@ class OrbitApp {
     this.errorBannerText = $('error-banner-text');
     this.landingOverlay = $('landing-overlay');
     this.stageMapKey = $('stage-map-key');
+    this.mobileCentreMarker = $('mobile-centre-marker');
     this.mobileMapCaption = $('mobile-map-caption');
     this.statusReadout = $('status-readout');
 
@@ -163,6 +164,7 @@ class OrbitApp {
   _setMapLoadedUi(loaded) {
     this.landingOverlay.hidden = loaded;
     if (this.stageMapKey) this.stageMapKey.hidden = !loaded;
+    if (this.mobileCentreMarker) this.mobileCentreMarker.hidden = !loaded;
     if (this.mobileMapCaption) this.mobileMapCaption.hidden = !loaded;
   }
 
@@ -257,7 +259,7 @@ class OrbitApp {
               meta: { fetchedQuotes: 0, visualisedQuotes: 0, totalQuotesReported: c.root.counts.quotes, sampled: false, hitFetchCap: false, unavailableQuotes: 0 },
             };
             this.map.render(this.threadState, { animate: true });
-            this._setStatus('Centre post loaded. Fetching quote orbits...');
+            this._setStatus('Centre post loaded. Fetching quote posts...');
           },
           onQuotesReady: (next) => {
             if (servedFromCache) return;
@@ -265,7 +267,7 @@ class OrbitApp {
             this.map.render(next, { animate: true });
             this.ui.renderLedger(next);
             const pending = next.quotes.filter((q) => !q.repliesLoaded).length;
-            if (pending) this._setStatus(`Mapped ${formatCount(next.quotes.length)} quote orbits. Loading ${pending} reply clusters...`);
+            if (pending) this._setStatus(`Mapped ${formatCount(next.quotes.length)} quote posts. Loading ${pending} reply clusters...`);
           },
           onQuoteRepliesReady: (q, live) => {
             if (servedFromCache) return;
@@ -312,7 +314,7 @@ class OrbitApp {
   _summary(state, cached) {
     const r = state.root.counts.replies;
     const q = state.meta.visualisedQuotes;
-    const base = `${formatCount(r)} direct ${r === 1 ? 'reply' : 'replies'}, ${formatCount(q)} ${q === 1 ? 'quote orbit' : 'quote orbits'}`;
+    const base = `${formatCount(r)} direct ${r === 1 ? 'reply' : 'replies'}, ${formatCount(q)} ${q === 1 ? 'quote post' : 'quote posts'}`;
     return cached ? `${base}, cached` : base;
   }
 

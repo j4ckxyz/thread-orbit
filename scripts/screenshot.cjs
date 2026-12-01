@@ -222,8 +222,25 @@ async function run() {
         const loudRect = loudEl ? loudEl.getBoundingClientRect() : null;
 
         const ledgerShell = document.getElementById('ledger-scroll-shell');
+        const ledgerWrap = document.getElementById('ledger-list-wrap');
+        const ledgerCue = ledgerShell?.querySelector('.scroll-fade-cue');
+        const ledgerWrapRect = ledgerWrap ? ledgerWrap.getBoundingClientRect() : null;
+        const ledgerCueRect = ledgerCue ? ledgerCue.getBoundingClientRect() : null;
+        const ledgerCueHits =
+          ledgerCueRect && ledgerCueRect.width > 0 && ledgerCueRect.height > 0
+            ? document
+                .elementsFromPoint(
+                  ledgerCueRect.left + ledgerCueRect.width / 2,
+                  ledgerCueRect.top + ledgerCueRect.height / 2,
+                )
+                .map((el) => (typeof el.className === 'string' && el.className.trim() ? `.${el.className.trim().split(/\s+/).join('.')}` : el.tagName.toLowerCase()))
+            : [];
         const topShortcut = document.getElementById('ledger-top-btn');
         const colHead = document.getElementById('ledger-col-head');
+        const statusText = document.getElementById('status-readout')?.textContent?.trim() || '';
+        const ledgerHeadingText = document.getElementById('ledger-heading')?.textContent?.trim() || '';
+        const legendText = document.querySelector('.legend-block')?.textContent?.replace(/\s+/g, ' ').trim() || '';
+        const stageKeyText = mapKeyEl?.textContent?.replace(/\s+/g, ' ').trim() || '';
 
         return {
           quoteCount: quoteNodes.length,
@@ -256,9 +273,29 @@ async function run() {
             right: stageRect.right,
             bottom: stageRect.bottom,
           },
+          statusText,
+          ledgerHeadingText,
+          legendText,
+          stageKeyText,
           mostEngagedText: topShortcut ? topShortcut.textContent.replace(/\s+/g, ' ').trim() : '',
           ledgerColHeadVisible: Boolean(colHead && !colHead.hidden),
           ledgerHasScrollCue: Boolean(ledgerShell?.classList.contains('has-more-below')),
+          ledgerWrapRect: ledgerWrapRect
+            ? {
+                top: Number(ledgerWrapRect.top.toFixed(1)),
+                bottom: Number(ledgerWrapRect.bottom.toFixed(1)),
+                height: Number(ledgerWrapRect.height.toFixed(1)),
+                scrollHeight: ledgerWrap.scrollHeight,
+              }
+            : null,
+          ledgerCueRect: ledgerCueRect
+            ? {
+                top: Number(ledgerCueRect.top.toFixed(1)),
+                bottom: Number(ledgerCueRect.bottom.toFixed(1)),
+                height: Number(ledgerCueRect.height.toFixed(1)),
+              }
+            : null,
+          ledgerCueHits,
           perf: window.__orbitPerf,
         };
       });
@@ -335,6 +372,18 @@ async function run() {
         const replyContext = depth2?.querySelector('.reply-context')?.textContent?.trim() || '';
         const wrap = document.getElementById('inspector-body-wrap');
         const body = document.getElementById('inspector-body');
+        const cue = wrap?.querySelector('.scroll-fade-cue');
+        const bodyRect = body ? body.getBoundingClientRect() : null;
+        const cueRect = cue ? cue.getBoundingClientRect() : null;
+        const cueHits =
+          cueRect && cueRect.width > 0 && cueRect.height > 0
+            ? document
+                .elementsFromPoint(
+                  cueRect.left + cueRect.width / 2,
+                  cueRect.top + cueRect.height / 2,
+                )
+                .map((el) => (typeof el.className === 'string' && el.className.trim() ? `.${el.className.trim().split(/\s+/).join('.')}` : el.tagName.toLowerCase()))
+            : [];
         return {
           headerBadge,
           handle: document.querySelector('.insp-handle')?.textContent || '',
@@ -351,6 +400,21 @@ async function run() {
           hasScrollCueAtTop: Boolean(wrap?.classList.contains('has-more-below')),
           scrollHeight: body?.scrollHeight || 0,
           clientHeight: body?.clientHeight || 0,
+          bodyRect: bodyRect
+            ? {
+                top: Number(bodyRect.top.toFixed(1)),
+                bottom: Number(bodyRect.bottom.toFixed(1)),
+                height: Number(bodyRect.height.toFixed(1)),
+              }
+            : null,
+          cueRect: cueRect
+            ? {
+                top: Number(cueRect.top.toFixed(1)),
+                bottom: Number(cueRect.bottom.toFixed(1)),
+                height: Number(cueRect.height.toFixed(1)),
+              }
+            : null,
+          cueHits,
         };
       });
 
@@ -485,6 +549,21 @@ async function run() {
           '#orbit-svg [role="button"], #orbit-svg [tabindex]',
         ).length;
 
+        const centreCardEl = document.querySelector('.centre-card');
+        const centreCardVisible = Boolean(
+          centreCardEl &&
+            getComputedStyle(centreCardEl).display !== 'none' &&
+            centreCardEl.getBoundingClientRect().width > 0,
+        );
+        const svgTextCount = document.querySelectorAll('#orbit-svg text').length;
+        const svgForeignObjectCount = document.querySelectorAll('#orbit-svg foreignObject').length;
+        const stageRect = document.getElementById('orbit-stage')?.getBoundingClientRect();
+        const markerEl = document.getElementById('mobile-centre-marker');
+        const markerRect =
+          markerEl && !markerEl.hidden && getComputedStyle(markerEl).display !== 'none'
+            ? markerEl.getBoundingClientRect()
+            : null;
+
         return {
           scrollWidth: document.documentElement.scrollWidth,
           clientWidth: document.documentElement.clientWidth,
@@ -494,6 +573,23 @@ async function run() {
           mapControlsVisible,
           captionVisible,
           captionText: captionEl?.textContent?.trim() || '',
+          centreCardVisible,
+          svgTextCount,
+          svgForeignObjectCount,
+          markerRect: markerRect
+            ? {
+                left: Number(markerRect.left.toFixed(1)),
+                top: Number(markerRect.top.toFixed(1)),
+                width: Number(markerRect.width.toFixed(1)),
+                height: Number(markerRect.height.toFixed(1)),
+                centerOffsetX: Number(
+                  (markerRect.left + markerRect.width / 2 - (stageRect.left + stageRect.width / 2)).toFixed(1),
+                ),
+                centerOffsetY: Number(
+                  (markerRect.top + markerRect.height / 2 - (stageRect.top + stageRect.height / 2)).toFixed(1),
+                ),
+              }
+            : null,
           summaryRepliesText: document.getElementById('mobile-replies-count')?.textContent?.trim() || '',
           summaryQuotesText: document.getElementById('mobile-quotes-count')?.textContent?.trim() || '',
           quoteNodes: document.querySelectorAll('.quote-node').length,
@@ -663,15 +759,58 @@ async function run() {
   if (summary.example1.clippedLabels.length > 0) failures.push(`Example 1 clipped labels: ${summary.example1.clippedLabels.join(', ')}`);
   if (summary.example1.keyCollisions.length > 0) failures.push(`Map key collides with labels: ${summary.example1.keyCollisions.join(', ')}`);
   if (summary.example1.scaleCollisions.length > 0) failures.push(`Radial scale collides with labels: ${summary.example1.scaleCollisions.join(', ')}`);
+  const forbiddenCueHits = ['.ledger-handle', '.ledger-main', '.ledger-row', '.reply-item', '.reply-text'];
+  const hasForbiddenHit = (hits) =>
+    (hits || []).some((h) => forbiddenCueHits.some((bad) => h.includes(bad)));
+
   if (!summary.example1.ledgerHasScrollCue) failures.push('Desktop ledger missing bottom scroll cue');
+  if (hasForbiddenHit(summary.example1.ledgerCueHits)) {
+    failures.push(`Ledger scroll cue overlaps content: ${summary.example1.ledgerCueHits.join(', ')}`);
+  }
+  if (
+    summary.example1.ledgerWrapRect &&
+    summary.example1.ledgerCueRect &&
+    summary.example1.ledgerWrapRect.bottom > summary.example1.ledgerCueRect.top + 0.5
+  ) {
+    failures.push(
+      `Ledger list wrap (${summary.example1.ledgerWrapRect.bottom}) overlaps scroll cue (${summary.example1.ledgerCueRect.top})`,
+    );
+  }
+  if (!/\d+ quote posts?/.test(summary.example1.statusText) || /quote orbit/i.test(summary.example1.statusText)) {
+    failures.push(`Status readout copy mismatch: ${summary.example1.statusText}`);
+  }
+  if (summary.example1.ledgerHeadingText !== 'Quote posts by engagement') {
+    failures.push(`Ledger heading copy mismatch: ${summary.example1.ledgerHeadingText}`);
+  }
+  if (!summary.example1.legendText.includes('Outer rings: quote posts, quietest to loudest')) {
+    failures.push(`Ledger legend copy mismatch: ${summary.example1.legendText}`);
+  }
+  if (!summary.example1.stageKeyText.includes('Outer rings: quote posts, quietest to loudest')) {
+    failures.push(`Stage map key copy mismatch: ${summary.example1.stageKeyText}`);
+  }
 
   if (summary.example1Cache.cacheRenderMs > 300) failures.push(`Cache render exceeded 300ms: ${summary.example1Cache.cacheRenderMs}ms`);
 
-  if (!summary.inspector.headerBadge.includes('@divy.zone')) failures.push(`Inspector header missing handle: ${summary.inspector.headerBadge}`);
+  if (!summary.inspector.headerBadge.includes('@divy.zone') || !summary.inspector.headerBadge.startsWith('Orbit ')) {
+    failures.push(`Inspector header missing Orbit rank or handle: ${summary.inspector.headerBadge}`);
+  }
   if (!summary.inspector.breakdownCells.includes('1 reply')) failures.push(`Inspector pluralisation defect: ${summary.inspector.breakdownCells.join(', ')}`);
   if (!summary.inspector.repliesHeading.includes('1 direct')) failures.push(`Inspector heading missing direct count: ${summary.inspector.repliesHeading}`);
   if (summary.inspector.nestedIndentPx < 20) failures.push(`Nested reply indent < 20px: ${summary.inspector.nestedIndentPx}px`);
   if (!summary.inspector.hasScrollCueAtTop) failures.push('Inspector missing bottom scroll cue when scrollable');
+  if (hasForbiddenHit(summary.inspector.cueHits)) {
+    failures.push(`Inspector scroll cue overlaps content: ${summary.inspector.cueHits.join(', ')}`);
+  }
+  if (
+    summary.inspector.bodyRect &&
+    summary.inspector.cueRect &&
+    summary.inspector.bodyRect.bottom > summary.inspector.cueRect.top + 0.5
+  ) {
+    failures.push(
+      `Inspector body (${summary.inspector.bodyRect.bottom}) overlaps scroll cue (${summary.inspector.cueRect.top})`,
+    );
+  }
+  if (summary.inspector.hasScrollCueAtBottom) failures.push('Inspector scroll cue remained visible at bottom');
   if (!summary.inspector.lastReplyFootVisible) failures.push('Last reply action row not reachable at bottom of inspector');
 
   if (summary.mobileExample1.scrollWidth !== 390 || summary.mobileExample1.clientWidth !== 390) {
@@ -679,8 +818,23 @@ async function run() {
   }
   if (summary.mobileExample1.visibleLabels > 0) failures.push(`Mobile still shows ${summary.mobileExample1.visibleLabels} quote labels`);
   if (summary.mobileExample1.haloLabelVisible) failures.push('Mobile still shows inner halo text');
+  if (summary.mobileExample1.centreCardVisible) failures.push('Mobile still renders .centre-card microtype');
+  if (summary.mobileExample1.svgTextCount > 0) failures.push(`Mobile SVG still contains ${summary.mobileExample1.svgTextCount} <text> elements`);
+  if (summary.mobileExample1.svgForeignObjectCount > 0) failures.push(`Mobile SVG still contains ${summary.mobileExample1.svgForeignObjectCount} <foreignObject> elements`);
+  if (!summary.mobileExample1.markerRect || summary.mobileExample1.markerRect.width < 12 || summary.mobileExample1.markerRect.width > 16) {
+    failures.push(`Mobile screen-space centre marker missing or wrong size: ${JSON.stringify(summary.mobileExample1.markerRect)}`);
+  }
+  if (
+    summary.mobileExample1.markerRect &&
+    (Math.abs(summary.mobileExample1.markerRect.centerOffsetX) > 1.5 ||
+      Math.abs(summary.mobileExample1.markerRect.centerOffsetY) > 1.5)
+  ) {
+    failures.push(`Mobile centre marker off-centre: ${JSON.stringify(summary.mobileExample1.markerRect)}`);
+  }
   if (summary.mobileExample1.mapControlsVisible) failures.push('Mobile still shows map zoom/fit controls');
-  if (!summary.mobileExample1.captionVisible) failures.push('Mobile overview caption missing');
+  if (!summary.mobileExample1.captionVisible || !summary.mobileExample1.captionText.includes('original post is at the centre')) {
+    failures.push(`Mobile overview caption missing or incomplete: ${summary.mobileExample1.captionText}`);
+  }
   if (summary.mobileExample1.svgInteractiveCount > 0) failures.push(`Mobile SVG still has ${summary.mobileExample1.svgInteractiveCount} interactive targets`);
   if (summary.mobileExample1.undersizedControls.length > 0) {
     failures.push(`Mobile controls < 44px: ${JSON.stringify(summary.mobileExample1.undersizedControls)}`);

@@ -278,7 +278,7 @@ export class OrbitUiRenderer {
       if (this.mobileSummary) this.mobileSummary.hidden = true;
       this.ledgerEmpty.hidden = false;
       this.ledgerEmpty.textContent =
-        'Paste a Bluesky post URL above or open the example to list its quote orbits from innermost to outermost.';
+        'Paste a Bluesky post URL above or open the example to list its quote posts from innermost to outermost.';
       this.updateScrollCues();
       return;
     }
@@ -291,11 +291,11 @@ export class OrbitUiRenderer {
       this.mobileSummary.hidden = false;
       this.mobileRepliesCount.textContent = `${formatCount(directReplies)} direct ${pluralise(directReplies, 'reply', 'replies')}`;
       this.mobileRepliesSub.textContent = directReplies > 0 ? 'Read reply tree' : 'Inspect original post';
-      this.mobileQuotesCount.textContent = formatCountWithUnit(n, 'quote');
+      this.mobileQuotesCount.textContent = formatCountWithUnit(n, 'quote post', 'quote posts');
     }
 
     this.ledgerCount.textContent =
-      n === 0 ? '0 quotes' : `${formatCountWithUnit(n, 'quote')}, ascending`;
+      n === 0 ? '0' : `${formatCount(n)}, ascending`;
 
     const notes = [];
     if (meta.sampled) {

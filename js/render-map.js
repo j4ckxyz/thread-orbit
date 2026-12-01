@@ -256,8 +256,12 @@ export class OrbitMapRenderer {
     this._renderReticle(layout);
     this._renderInnerHalo(layout, threadState, { mobile });
     this._renderQuoteOrbits(layout, { animate, mobile });
-    if (!mobile) this._renderRadialScale(layout);
-    this._renderCentreCard(layout, threadState, { mobile });
+    if (!mobile) {
+      this._renderRadialScale(layout);
+      this._renderCentreCard(layout, threadState, { mobile });
+    } else {
+      this.centreCardEl = null;
+    }
     this.fitToStage();
     this._applyHighlightState();
   }
@@ -522,9 +526,11 @@ export class OrbitMapRenderer {
       nodeG.appendChild(svgEl('circle', { r: (ql.nodeR + 4.5).toFixed(1), class: 'quote-focus-ring' }));
       nodeG.appendChild(svgEl('circle', { r: ql.nodeR.toFixed(1), class: 'quote-halo' }));
       nodeG.appendChild(svgEl('circle', { r: (ql.nodeR - 1.5).toFixed(1), class: 'quote-fallback-fill' }));
-      nodeG.appendChild(
-        svgEl('text', { x: 0, y: 0, class: 'quote-fallback-initial', style: `font-size:${Math.round(ql.nodeR * 0.92)}px` }, initialFor(post.author)),
-      );
+      if (!mobile) {
+        nodeG.appendChild(
+          svgEl('text', { x: 0, y: 0, class: 'quote-fallback-initial', style: `font-size:${Math.round(ql.nodeR * 0.92)}px` }, initialFor(post.author)),
+        );
+      }
 
       if (post.author.avatar) {
         const d = (ql.nodeR - 1.5) * 2;

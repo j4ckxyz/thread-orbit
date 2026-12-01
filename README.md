@@ -2,7 +2,7 @@
 
 A fast, zero-build webapp that maps any Bluesky thread as concentric orbits: direct replies at the centre, quote posts ringed outward by engagement with their own replies orbiting as moons.
 
-![Orbit desktop view showing the Atmosphere Groups thread with an intentionally calm empty inner halo, map-local key, quietest-to-loudest radial scale, and quote orbits ascending outward](screenshots/desktop.png)
+![Orbit desktop view showing the Atmosphere Groups thread with an intentionally calm empty inner halo, map-local key, quietest-to-loudest radial scale, quote posts ascending outward, and a non-overlapping bottom scroll indicator](screenshots/desktop.png)
 
 ## Run it
 
@@ -30,9 +30,9 @@ Clicking or pressing Enter on any orbit node, ledger row, reply dot, or the cent
 
 ### Mobile layout (390×844)
 
-On narrow viewports (≤640px), the orbit map renders as a compact non-interactive visual overview with an explanatory caption, paired with a thread summary bar (direct replies opening the centre-post inspector and quote count jumping to the list) above the ranked ledger. Selecting any post opens a dismissible bottom-sheet inspector.
+On narrow viewports (≤640px), the orbit map renders as a compact non-interactive visual overview with a screen-space centre marker (no microtype inside the SVG) and an explanatory caption, paired with a thread summary bar (direct replies opening the centre-post inspector and quote posts count jumping to the list) above the ranked ledger. Selecting any post opens a dismissible bottom-sheet inspector.
 
-![Orbit mobile view at 390x844 showing compact non-interactive orbit overview, thread summary bar, and ranked quote ledger](screenshots/mobile.png)
+![Orbit mobile view at 390x844 showing compact non-interactive orbit overview with screen-space centre marker, thread summary bar, and ranked quote posts ledger](screenshots/mobile.png)
 
 ## How it works
 
@@ -67,7 +67,7 @@ Measured in headless Google Chrome via `scripts/screenshot.cjs` using `performan
 
 | Scenario | Centre rendered | Quotes mapped | Full load (incl. reply clusters) | Target |
 |---|---|---|---|---|
-| Example 1 (`atmospheregroups.org/3n3my6azrwc2b`, 0 direct replies, live quote orbits) — cold | **513 ms** | **196 ms** | **1,338 ms** | < 3,000 ms |
+| Example 1 (`atmospheregroups.org/3n3my6azrwc2b`, 0 direct replies, live quote posts) — cold | **513 ms** | **196 ms** | **1,338 ms** | < 3,000 ms |
 | Example 1 — `localStorage` cache hit (background revalidation: 195 ms) | **64 ms** | **64 ms** | **64 ms** | < 300 ms |
 | Example 2 (`bsky.app/3n25midjy722x`, 81 direct replies / 168 loaded nodes, 27 available quotes) — cold | **51 ms** | **107 ms** | **503 ms** | < 6,000 ms |
 

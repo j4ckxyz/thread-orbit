@@ -127,6 +127,8 @@
           </g>
         </svg>
 
+        <div id="mobile-centre-marker" class="mobile-centre-marker" aria-hidden="true" hidden></div>
+
         <div id="map-tooltip" class="map-tooltip" role="tooltip" hidden></div>
 
         <div class="stage-hud-bottom">
@@ -147,7 +149,7 @@
         </div>
       </main>
       <p id="mobile-map-caption" class="mobile-map-caption" hidden>
-        Overview only — each ring is a quote post, quietest at the centre. Read them in the list below.
+        Overview only. The original post is at the centre; each ring is a quote post, quietest nearest the centre.
       </p>
     </div>
 
@@ -163,7 +165,7 @@
         <a id="mobile-quotes-link" class="summary-tile summary-tile-quotes" href="#ledger-heading">
           <span class="summary-tile-top">
             <span class="legend-swatch swatch-quote" aria-hidden="true"></span>
-            <span id="mobile-quotes-count" class="summary-tile-value">0 quotes</span>
+            <span id="mobile-quotes-count" class="summary-tile-value">0 quote posts</span>
           </span>
           <span class="summary-tile-sub">Jump to list</span>
         </a>
@@ -172,7 +174,7 @@
       <section id="ledger-panel" class="ledger-panel" aria-labelledby="ledger-heading">
         <div class="ledger-header">
           <div class="ledger-title-row">
-            <h2 id="ledger-heading" class="panel-heading">Quotes by engagement</h2>
+            <h2 id="ledger-heading" class="panel-heading">Quote posts by engagement</h2>
             <span id="ledger-count" class="ledger-count"></span>
           </div>
           <p id="ledger-notice" class="ledger-notice" hidden></p>
@@ -193,11 +195,14 @@
           <div id="ledger-list-wrap" class="ledger-list-wrap">
             <ol id="ledger-list" class="ledger-list"></ol>
             <div id="ledger-empty" class="ledger-empty">
-              Paste a Bluesky post URL above or open the example to list its quote orbits from innermost to outermost.
+              Paste a Bluesky post URL above or open the example to list its quote posts from innermost to outermost.
             </div>
           </div>
           <div class="scroll-fade-cue" aria-hidden="true">
-            <span class="scroll-cue-pill">More below</span>
+            <span class="scroll-cue-label">More below</span>
+            <svg class="scroll-cue-chevron" width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <path d="M4 6l4 4 4-4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
           </div>
         </div>
 
@@ -209,7 +214,7 @@
             </span>
             <span class="legend-item">
               <span class="legend-swatch swatch-quote" aria-hidden="true"></span>
-              Outer rings: quotes, ascending
+              Outer rings: quote posts, quietest to loudest
             </span>
           </div>
           <p class="legend-formula">
@@ -228,12 +233,12 @@
               <span id="inspector-back-label">Back to ledger</span>
             </button>
             <div class="inspector-nav">
-              <button id="inspector-prev-btn" class="icon-btn" type="button" aria-label="Previous quote orbit" title="Previous quote (Left arrow)">
+              <button id="inspector-prev-btn" class="icon-btn" type="button" aria-label="Previous quote post" title="Previous quote post (Left arrow)">
                 <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
                   <path d="M10 3.5L5.5 8 10 12.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
                 </svg>
               </button>
-              <button id="inspector-next-btn" class="icon-btn" type="button" aria-label="Next quote orbit" title="Next quote (Right arrow)">
+              <button id="inspector-next-btn" class="icon-btn" type="button" aria-label="Next quote post" title="Next quote post (Right arrow)">
                 <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
                   <path d="M6 3.5L10.5 8 6 12.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
                 </svg>
@@ -253,7 +258,10 @@
         <div id="inspector-body-wrap" class="scroll-shell inspector-body-wrap">
           <div id="inspector-body" class="inspector-body"></div>
           <div class="scroll-fade-cue" aria-hidden="true">
-            <span class="scroll-cue-pill">Scroll for more</span>
+            <span class="scroll-cue-label">Scroll for more</span>
+            <svg class="scroll-cue-chevron" width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <path d="M4 6l4 4 4-4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
           </div>
         </div>
       </section>
