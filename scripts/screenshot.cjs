@@ -94,6 +94,7 @@ async function measureThemeContrast(page) {
       inkSecondary: get('--ink-secondary'),
       inkMuted: get('--ink-muted'),
       accent: get('--accent'),
+      accentSoft: get('--accent-soft'),
       pine: get('--reply-pine'),
       sienna: get('--quote-sienna'),
     };
@@ -104,8 +105,11 @@ async function measureThemeContrast(page) {
       primaryOnPage: contrastRatio(tokens.inkPrimary, tokens.page),
       primaryOnSurface: contrastRatio(tokens.inkPrimary, tokens.surface),
       secondaryOnPage: contrastRatio(tokens.inkSecondary, tokens.page),
+      secondaryOnSurface: contrastRatio(tokens.inkSecondary, tokens.surface),
+      secondaryOnWell: contrastRatio(tokens.inkSecondary, tokens.well),
       mutedOnPage: contrastRatio(tokens.inkMuted, tokens.page),
       accentOnPage: contrastRatio(tokens.accent, tokens.page),
+      accentOnAccentSoft: contrastRatio(tokens.accent, tokens.accentSoft),
       pineOnPage: contrastRatio(tokens.pine, tokens.page),
       siennaOnPage: contrastRatio(tokens.sienna, tokens.page),
     },
@@ -213,6 +217,7 @@ async function run() {
       has: page1.locator('.post-handle', { hasText: /^@divy\.zone$/ }),
     }).first();
     const divyToggle = divyEntry.locator('[data-quote-toggle]');
+    const divyCollapsedLabel = (await divyToggle.textContent() || '').trim();
     await divyToggle.scrollIntoViewIfNeeded();
     await page1.waitForTimeout(100);
     const scrollBeforeExpand = await page1.evaluate(() => window.scrollY);
@@ -229,15 +234,57 @@ async function run() {
 
     const divyExpandRequests = [...net1.requests];
     const scrollAfterExpand = await page1.evaluate(() => window.scrollY);
-    const divyReplyItems = await page1.evaluate(() => {
+    const divyAudit = await page1.evaluate(() => {
       const entries = Array.from(document.querySelectorAll('#quotes-list .quote-entry'));
       const divy = entries.find((e) => e.querySelector('.post-handle')?.textContent?.trim() === '@divy.zone');
-      return divy ? divy.querySelectorAll('.quote-replies-well .reply-item').length : 0;
+      if (!divy) return null;
+      const well = divy.querySelector('.quote-replies-well');
+      const header = well?.querySelector('.quote-replies-header > span')?.textContent?.trim() || '';
+      const toggleExpanded = divy.querySelector('[data-quote-toggle]')?.textContent?.trim() || '';
+      const firstNestedToggle = well?.querySelector('[data-branch-toggle]')?.textContent?.trim() || '';
+      const wellText = well?.textContent || '';
+      const pageBodyText = document.body.textContent || '';
+      const nonRootOpenOnBsky = Array.from(document.querySelectorAll('#replies-list a, #quotes-list a'))
+        .filter((a) => (a.textContent || '').includes('Open on Bluesky')).length;
+      const ariaMismatches = Array.from(document.querySelectorAll('[aria-expanded]'))
+        .filter((el) => !el.id.startsWith('shortcuts-btn'))
+        .map((el) => ({
+          text: (el.textContent || '').trim(),
+          ariaLabel: el.getAttribute('aria-label'),
+        }))
+        .filter((item) => item.ariaLabel && item.ariaLabel !== item.text);
+      return {
+        replyItems: well ? well.querySelectorAll('.reply-item').length : 0,
+        header,
+        toggleExpanded,
+        firstNestedToggle,
+        hasScoreAnywhere: /\bScore\s+\d/i.test(pageBodyText),
+        hasUniqueAuthors: /unique authors/i.test(pageBodyText),
+        nonRootOpenOnBsky,
+        ariaMismatches,
+        hasContradictoryCountInWell: /\b1 reply\b/i.test(wellText),
+      };
     });
 
-    // Capture screenshots/quote-replies.png showing @divy.zone expanded inline
-    await divyEntry.scrollIntoViewIfNeeded();
-    await page1.evaluate(() => window.scrollBy(0, -135));
+    // Toggle first nested branch to confirm collapsed wording ("3 nested replies"), then re-expand for screenshot
+    const firstNestedBtn = divyEntry.locator('.quote-replies-well [data-branch-toggle]').first();
+    await firstNestedBtn.click();
+    await page1.waitForTimeout(80);
+    const divyNestedCollapsedLabel = (await firstNestedBtn.textContent() || '').trim();
+    await firstNestedBtn.click();
+    await page1.waitForTimeout(80);
+
+    // Capture screenshots/quote-replies.png showing @divy.zone expanded inline cleanly below sticky toolbar
+    await page1.evaluate(() => {
+      const entries = Array.from(document.querySelectorAll('#quotes-list .quote-entry'));
+      const divy = entries.find((e) => e.querySelector('.post-handle')?.textContent?.trim() === '@divy.zone');
+      if (divy) {
+        const topbarH = document.getElementById('topbar')?.getBoundingClientRect().height || 52;
+        const toolbarH = document.getElementById('discussion-toolbar')?.getBoundingClientRect().height || 80;
+        const y = divy.getBoundingClientRect().top + window.scrollY - (topbarH + toolbarH + 4);
+        window.scrollTo({ top: Math.max(0, y), behavior: 'instant' });
+      }
+    });
     await page1.waitForTimeout(150);
     await page1.screenshot({ path: path.join(OUT_DIR, 'quote-replies.png') });
 
@@ -256,7 +303,6 @@ async function run() {
     let sawProgress = false;
     await loadAllBtn.click();
 
-    // Check progress visibility while loading or completion
     const progressObserved = await page1.evaluate(async () => {
       const txt = document.getElementById('bulk-progress-text')?.textContent || '';
       return txt;
@@ -270,53 +316,35 @@ async function run() {
 
     const allLoadedNoteText = await page1.locator('#all-replies-loaded-note').textContent();
 
-    // Pick a distinctive word inside a loaded quote reply (not in the root or quote post itself) to verify search in quote replies
-    const searchProbe = await page1.evaluate(() => {
-      const st = window.__threadline.getState();
-      const quotes = st.thread.quotes;
-      for (const q of quotes) {
-        if (!q.repliesLoaded || !q.replyTree?.replies?.length) continue;
-        const walk = (nodes) => {
-          for (const n of nodes) {
-            const words = (n.post.text || '').match(/[a-zA-Z]{6,}/g) || [];
-            for (const w of words) {
-              const lw = w.toLowerCase();
-              const inQuoteText = (q.post.text || '').toLowerCase().includes(lw);
-              if (!inQuoteText && lw !== 'bluesky' && lw !== 'https') {
-                return { word: w, handle: q.post.author.handle };
-              }
-            }
-            const sub = walk(n.children || []);
-            if (sub) return sub;
-          }
-          return null;
-        };
-        const found = walk(q.replyTree.replies);
-        if (found) return found;
-      }
-      return { word: 'divy', handle: 'divy.zone' };
-    });
-
+    // Search "Looking" on Example 1 to verify search status sentence and "Matched in a reply by ..." context
+    const searchProbe = { word: 'Looking' };
     await page1.fill('#search-input', searchProbe.word);
     await page1.waitForTimeout(350);
     const searchReplyResult = await page1.evaluate(() => ({
       status: document.getElementById('toolbar-status')?.textContent || '',
+      matchContexts: Array.from(document.querySelectorAll('.search-match-context')).map((el) => el.textContent.trim()),
       markCount: document.querySelectorAll('mark').length,
       wellMarkCount: document.querySelectorAll('.quote-replies-well mark').length,
       url: window.location.search,
     }));
 
-    // Capture screenshots/search.png scrolled to show sticky search/filter toolbar + <mark> highlights in results
+    // Capture screenshots/search.png scrolled to show sticky search/filter toolbar + context line + <mark> highlights
     await page1.click('.filter-btn[data-filter="with-replies"]');
     await page1.waitForTimeout(200);
+    const searchFilteredStatus = await page1.evaluate(() => ({
+      status: document.getElementById('toolbar-status')?.textContent || '',
+      matchContexts: Array.from(document.querySelectorAll('.search-match-context')).map((el) => el.textContent.trim()),
+    }));
     await page1.evaluate(() => {
       const sec = document.getElementById('section-quotes');
       if (sec) {
-        const y = sec.getBoundingClientRect().top + window.scrollY - 125;
-        window.scrollTo(0, Math.max(0, y));
+        const topbarH = document.getElementById('topbar')?.getBoundingClientRect().height || 52;
+        const toolbarH = document.getElementById('discussion-toolbar')?.getBoundingClientRect().height || 80;
+        const y = sec.getBoundingClientRect().top + window.scrollY - (topbarH + toolbarH + 4);
+        window.scrollTo({ top: Math.max(0, y), behavior: 'instant' });
       }
     });
-    await page1.waitForTimeout(260);
+    await page1.waitForTimeout(150);
     await page1.screenshot({ path: path.join(OUT_DIR, 'search.png') });
 
     const bulkWrapVisibleAfterDone = await page1.evaluate(() => {
@@ -363,8 +391,10 @@ async function run() {
       ...ex1State,
       initialThreadRequests: initialThreadReqs.length,
       initialQuotesRequests: initialQuotesReqs.length,
+      divyCollapsedLabel,
+      divyNestedCollapsedLabel,
+      divyAudit,
       divyExpandRequestCount: divyExpandRequests.length,
-      divyReplyItems,
       divyScrollDelta: Math.abs(scrollAfterExpand - scrollBeforeExpand),
       divyReexpandRequestCount: divyReexpandRequests.length,
       sawProgress,
@@ -372,6 +402,7 @@ async function run() {
       bulkWrapVisibleAfterDone,
       searchProbe,
       searchReplyResult,
+      searchFilteredStatus,
       firstQuoteBeforeReload,
       restoredState,
       cacheHitPerf,
@@ -401,9 +432,11 @@ async function run() {
       const st = window.__threadline.getState();
       const topReplies = document.querySelectorAll('#replies-list > .reply-list > .reply-item').length;
       const topQuotes = document.querySelectorAll('#quotes-list > .quote-entry').length;
+      const repliesHeadingCount = document.getElementById('replies-heading-count')?.textContent?.trim() || '';
       const overflow = document.documentElement.scrollWidth > window.innerWidth;
       return {
         perf: st.perf,
+        repliesHeadingCount,
         totalDirectLoaded: st.thread.replyTree.replies.length,
         totalNestedLoaded: st.thread.replyTree.loadedCount - st.thread.replyTree.replies.length,
         totalQuotes: st.thread.quotes.length,
@@ -550,12 +583,40 @@ async function run() {
 
     // Test mobile jump strip -> Quotes
     await pageMob.click('.mobile-jump-link[data-jump-target="section-quotes"]');
-    await pageMob.waitForTimeout(250);
-    const mobileJumpQuotesY = await pageMob.evaluate(() => window.scrollY);
+    await pageMob.waitForFunction(() => {
+      const hdr = document.querySelector('#section-quotes .section-header');
+      const strip = document.getElementById('mobile-jump-strip');
+      if (!hdr || !strip) return false;
+      const hr = hdr.getBoundingClientRect();
+      const sr = strip.getBoundingClientRect();
+      return hr.top >= sr.bottom - 2 && hr.top < 120;
+    }, null, { timeout: 5_000 });
+    await pageMob.waitForTimeout(200);
+
+    const mobileQuotesLanding = await pageMob.evaluate(() => {
+      const strip = document.getElementById('mobile-jump-strip').getBoundingClientRect();
+      const hdr = document.querySelector('#section-quotes .section-header').getBoundingClientRect();
+      const quotes = Array.from(document.querySelectorAll('#quotes-list > .quote-entry'));
+      const q1 = quotes[0]?.getBoundingClientRect();
+      const q2 = quotes[1]?.getBoundingClientRect();
+      return {
+        scrollY: Math.round(window.scrollY),
+        stripBottom: Math.round(strip.bottom),
+        headerTop: Math.round(hdr.top),
+        headerBottom: Math.round(hdr.bottom),
+        firstQuoteTop: q1 ? Math.round(q1.top) : null,
+        firstQuoteBottom: q1 ? Math.round(q1.bottom) : null,
+        secondQuoteTop: q2 ? Math.round(q2.top) : null,
+        secondQuoteBottom: q2 ? Math.round(q2.bottom) : null,
+        viewportHeight: window.innerHeight,
+      };
+    });
+
+    await pageMob.screenshot({ path: path.join(OUT_DIR, 'mobile-quotes.png') });
 
     report.mobile = {
       ...mobileAudit,
-      mobileJumpQuotesY,
+      mobileQuotesLanding,
     };
 
     report.errors.console.push(...netMob.consoleErrors);
@@ -574,16 +635,34 @@ async function run() {
   if (report.errors.page.length) failures.push(`Page errors: ${report.errors.page.join('; ')}`);
   if (report.errors.failedRequests.length) failures.push(`Failed requests: ${JSON.stringify(report.errors.failedRequests)}`);
   if (report.example1.initialThreadRequests !== 1) failures.push(`Ex1 initial getPostThread count: ${report.example1.initialThreadRequests}`);
+  if (report.example1.divyCollapsedLabel !== '2 direct replies') failures.push(`Ex1 divy collapsed label: ${report.example1.divyCollapsedLabel}`);
+  if (report.example1.divyAudit?.header !== '5 replies in this thread (2 direct, 3 nested)') failures.push(`Ex1 divy well header: ${report.example1.divyAudit?.header}`);
+  if (report.example1.divyNestedCollapsedLabel !== '3 nested replies') failures.push(`Ex1 divy nested collapsed label: ${report.example1.divyNestedCollapsedLabel}`);
+  if (report.example1.divyAudit?.hasScoreAnywhere) failures.push('Score text found in DOM');
+  if (report.example1.divyAudit?.hasUniqueAuthors) failures.push('unique authors found in DOM');
+  if (report.example1.divyAudit?.nonRootOpenOnBsky > 0) failures.push(`Open on Bluesky found in non-root posts: ${report.example1.divyAudit.nonRootOpenOnBsky}`);
+  if (report.example1.divyAudit?.ariaMismatches?.length) failures.push(`aria-expanded label mismatches: ${JSON.stringify(report.example1.divyAudit.ariaMismatches)}`);
+  if (report.example1.divyAudit?.hasContradictoryCountInWell) failures.push('Contradictory 1 reply text in divy well');
+  if (!report.example1.searchReplyResult?.matchContexts?.some((c) => c.startsWith('Matched in a reply by @'))) {
+    failures.push(`Expected "Matched in a reply by @..." context, got: ${JSON.stringify(report.example1.searchReplyResult?.matchContexts)}`);
+  }
   if (report.example1.divyExpandRequestCount !== 1) failures.push(`Ex1 divy expand requests: ${report.example1.divyExpandRequestCount}`);
   if (report.example1.divyReexpandRequestCount !== 0) failures.push(`Ex1 divy re-expand requests: ${report.example1.divyReexpandRequestCount}`);
   if (report.example1.overflow) failures.push('Ex1 desktop horizontal overflow');
   if (report.example1.bulkWrapVisibleAfterDone) failures.push('Ex1 bulk progress wrap stayed visible after completion');
   if (report.example2.initialThreadRequests !== 1) failures.push(`Ex2 initial getPostThread count: ${report.example2.initialThreadRequests}`);
+  if (report.example2.repliesHeadingCount !== '81 direct, 92 nested') failures.push(`Ex2 repliesHeadingCount=${report.example2.repliesHeadingCount}`);
   if (report.example2.firstPaintReplies !== 20) failures.push(`Ex2 firstPaintReplies=${report.example2.firstPaintReplies}`);
   if (report.example2.firstPaintQuotes !== 25) failures.push(`Ex2 firstPaintQuotes=${report.example2.firstPaintQuotes}`);
   if (report.example2.afterShowAllReplies.beyond20Expanded !== 0) failures.push('Ex2 replies beyond 20 had expanded children');
   if (report.mobile.overflow) failures.push(`Mobile overflow: ${report.mobile.scrollWidth} > ${report.mobile.innerWidth}`);
   if (report.mobile.undersized.length) failures.push(`Mobile undersized controls: ${JSON.stringify(report.mobile.undersized)}`);
+  if (report.mobile.mobileQuotesLanding.headerTop < report.mobile.mobileQuotesLanding.stripBottom) {
+    failures.push(`Mobile Quotes header obscured by jump strip: headerTop=${report.mobile.mobileQuotesLanding.headerTop} < stripBottom=${report.mobile.mobileQuotesLanding.stripBottom}`);
+  }
+  if (report.mobile.mobileQuotesLanding.firstQuoteTop < report.mobile.mobileQuotesLanding.headerBottom) {
+    failures.push(`Mobile first quote obscured by header: firstQuoteTop=${report.mobile.mobileQuotesLanding.firstQuoteTop} < headerBottom=${report.mobile.mobileQuotesLanding.headerBottom}`);
+  }
 
   if (failures.length) {
     console.error('\nVerification failures:\n - ' + failures.join('\n - '));

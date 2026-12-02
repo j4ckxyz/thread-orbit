@@ -6,10 +6,15 @@ import {
   buildUrlSearch,
   computeEngagementScore,
   computeThreadSummary,
+  describeDiscussionBalance,
   filterQuotes,
   filterReplyTree,
   findSearchMatchRanges,
   formatCountWithUnit,
+  formatDirectSectionCount,
+  formatQuoteMatchContext,
+  formatReplyBreakdown,
+  formatSearchStatus,
   matchesPostSearch,
   matchesReplyFilter,
   parseBlueskyPostInput,
@@ -368,9 +373,11 @@ test('computes factual thread summary metrics and jump anchors', () => {
   assert.equal(summary.nestedLoaded, 1);
   assert.equal(summary.quoteCount, 2);
   assert.equal(summary.quoteRepliesTotal, 10);
-  assert.equal(summary.uniqueAuthors, 4); // root, a, b, c
-  assert.equal(summary.mostEngagedQuote.post.uri, 'q1');
   assert.equal(summary.mostRepliedQuote.post.uri, 'q2');
+  assert.deepEqual(
+    summary.mostDiscussedQuotes.map((q) => q.post.uri),
+    ['q2', 'q1'],
+  );
   assert.equal(summary.unloadedQuotesWithReplies, 2);
 });
 
@@ -406,4 +413,189 @@ test('pluralises engagement metrics and counts accurately', () => {
   assert.equal(formatCountWithUnit(1, 'reply', 'replies'), '1 reply');
   assert.equal(formatCountWithUnit(0, 'reply', 'replies'), '0 replies');
   assert.equal(formatCountWithUnit(1234, 'quote'), '1,234 quotes');
+});
+
+test('formats reply breakdowns for singular, plural, zero, and nested cases', () => {
+  assert.equal(formatReplyBreakdown(0, 0), '0 direct replies');
+  assert.equal(formatReplyBreakdown(1, 0), '1 direct reply');
+  assert.equal(formatReplyBreakdown(2, 0), '2 direct replies');
+  assert.equal(formatReplyBreakdown(2), '2 direct replies');
+  assert.equal(formatReplyBreakdown(1, 1), '2 replies in this thread (1 direct, 1 nested)');
+  assert.equal(formatReplyBreakdown(2, 3), '5 replies in this thread (2 direct, 3 nested)');
+  assert.equal(formatReplyBreakdown(0, 1), '1 nested reply');
+  assert.equal(formatReplyBreakdown(0, 3), '3 nested replies');
+
+  assert.equal(formatDirectSectionCount(0, 0), '0 direct');
+  assert.equal(formatDirectSectionCount(1, 0), '1 direct');
+  assert.equal(formatDirectSectionCount(81, 92), '81 direct, 92 nested');
+});
+
+test('describes discussion balance cleanly from direct and quote counts', () => {
+  assert.equal(describeDiscussionBalance(0, 0), 'No direct replies or quote posts yet.');
+  assert.equal(describeDiscussionBalance(0, 12), 'All of the discussion is in quote posts.');
+  assert.equal(describeDiscussionBalance(12, 0), 'All of the discussion is in direct replies.');
+  assert.equal(describeDiscussionBalance(1, 21), 'Most of the discussion is in quote posts.');
+  assert.equal(describeDiscussionBalance(81, 27), 'Most of the discussion is in direct replies.');
+  assert.equal(
+    describeDiscussionBalance(10, 11),
+    'The discussion is split between direct replies and quote posts.',
+  );
+});
+
+test('formats search status sentences and quote reply match context unambiguously', () => {
+  assert.equal(
+    formatSearchStatus({
+      directMatches: 0,
+      nestedMatches: 0,
+      quoteMatches: 0,
+      quoteMatchedOnlyInReplies: 1,
+      quoteOnlyReplyMatchCount: 1,
+      quoteReplyMatches: 1,
+    }),
+    '1 quote post matched inside a reply.',
+  );
+
+  assert.equal(
+    formatSearchStatus({
+      directMatches: 3,
+      nestedMatches: 0,
+      quoteMatches: 2,
+    }),
+    '3 direct replies and 2 quote posts match.',
+  );
+
+  assert.equal(
+    formatSearchStatus({
+      directMatches: 1,
+      nestedMatches: 0,
+      quoteMatches: 0,
+    }),
+    '1 direct reply matches.',
+  );
+
+  assert.equal(
+    formatSearchStatus({
+      directMatches: 0,
+      nestedMatches: 2,
+      quoteMatches: 1,
+      quoteMatchedOnlyInReplies: 1,
+      quoteOnlyReplyMatchCount: 1,
+      quoteReplyMatches: 1,
+    }),
+    '2 nested replies and 1 quote post match, and 1 quote post matched inside a reply.',
+  );
+
+  assert.equal(
+    formatSearchStatus({
+      directMatches: 0,
+      nestedMatches: 0,
+      quoteMatches: 0,
+      unloadedWithRepliesCount: 4,
+    }),
+    'No matching posts. Some quote replies are not loaded. Load all replies to search them.',
+  );
+
+  assert.equal(formatQuoteMatchContext(0, []), '');
+  assert.equal(formatQuoteMatchContext(1, ['nate.id']), 'Matched in a reply by @nate.id');
+  assert.equal(formatQuoteMatchContext(2, ['nate.id', 'divy.zone']), 'Matched in 2 replies');
+});
+
+test('collects matching reply handles and separates reply-only quote matches', () => {
+  const quotes = [
+    {
+      post: makePost({ uri: 'q-1', text: 'Announcing the website launch', counts: { replies: 1 } }),
+      repliesLoaded: true,
+      replyTree: {
+        replies: [
+          {
+            post: makePost({
+              uri: 'qr-1',
+              author: { did: 'did:plc:nate', handle: 'nate.id' },
+              text: 'Looking forward to what is next!',
+            }),
+            depth: 1,
+            children: [],
+          },
+        ],
+        loadedCount: 1,
+      },
+    },
+    {
+      post: makePost({ uri: 'q-2', text: 'Looking into this today', counts: { replies: 0 } }),
+      repliesLoaded: true,
+      replyTree: { replies: [], loadedCount: 0 },
+    },
+  ];
+
+  const res = filterQuotes(quotes, { query: 'Looking', filter: 'all' });
+  assert.equal(res.items.length, 2);
+  assert.equal(res.quoteMatches, 1);
+  assert.equal(res.quoteMatchedOnlyInReplies, 1);
+  assert.equal(res.quoteOnlyReplyMatchCount, 1);
+  assert.deepEqual(res.items[0].matchingReplyHandles, ['nate.id']);
+  assert.equal(res.items[0].selfMatches, false);
+  assert.equal(res.items[1].selfMatches, true);
+});
+
+test('sorts and filters direct replies across all sort modes and reply filters', () => {
+  const nodes = [
+    {
+      post: makePost({
+        uri: 'r-1',
+        counts: { likes: 2, replies: 5 },
+        createdAt: '2026-01-01T10:00:00Z',
+      }),
+      depth: 1,
+      children: [
+        { post: makePost({ uri: 'r-1-c1', text: 'Child mention', createdAt: '2026-01-01T10:05:00Z' }), depth: 2, children: [] },
+      ],
+    },
+    {
+      post: makePost({
+        uri: 'r-2',
+        counts: { likes: 50, replies: 0 },
+        createdAt: '2026-01-01T12:00:00Z',
+      }),
+      depth: 1,
+      children: [],
+    },
+    {
+      post: makePost({
+        uri: 'r-3',
+        counts: { likes: 10, replies: 1 },
+        createdAt: '2026-01-01T11:00:00Z',
+      }),
+      depth: 1,
+      children: [],
+    },
+  ];
+
+  assert.deepEqual(
+    sortDirectReplies(nodes, { sort: 'replied' }).map((n) => n.post.uri),
+    ['r-1', 'r-3', 'r-2'],
+  );
+  assert.deepEqual(
+    sortDirectReplies(nodes, { sort: 'oldest' }).map((n) => n.post.uri),
+    ['r-1', 'r-3', 'r-2'],
+  );
+  assert.deepEqual(
+    sortDirectReplies(nodes, { sort: 'newest' }).map((n) => n.post.uri),
+    ['r-2', 'r-3', 'r-1'],
+  );
+
+  const withReplies = filterReplyTree(nodes, { filter: 'with-replies' });
+  assert.deepEqual(
+    withReplies.nodes.map((n) => n.post.uri),
+    ['r-1', 'r-3'],
+  );
+
+  const withoutReplies = filterReplyTree(nodes, { filter: 'without-replies' });
+  assert.deepEqual(
+    withoutReplies.nodes.map((n) => n.post.uri),
+    ['r-2'],
+  );
+
+  // Loaded child counts as having replies even if post.counts.replies was 0
+  assert.equal(matchesReplyFilter(makePost({ counts: { replies: 0 } }), 'with-replies', 1), true);
+  assert.equal(matchesReplyFilter(makePost({ counts: { replies: 0 } }), 'without-replies', 1), false);
 });

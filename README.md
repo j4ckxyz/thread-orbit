@@ -26,21 +26,23 @@ http://127.0.0.1:4173/?url=https%3A%2F%2Fbsky.app%2Fprofile%2Fatmospheregroups.o
 
 ### Inline quote replies and bulk loading
 
-Quote posts render in full without clamping. Quotes with replies show a `Read N replies` control that fetches that quote's reply thread lazily, caches it per URI in memory and `localStorage`, and renders the nested conversation inline in a tinted well with both top and bottom `Hide replies` controls. To read every quote discussion at once, use the opt-in **Load all replies** button in the Quote posts header (concurrency 4, live progress counter, and a Cancel control).
+Quote posts render in full without clamping. Quotes with replies show a quiet `N direct replies` disclosure at the end of the stats line that fetches that quote's reply thread lazily, caches it per URI in memory and `localStorage`, and renders the nested conversation inline in a tinted well with a consistent direct/nested reply breakdown and top and bottom `Hide replies` controls. To read every quote discussion at once, use the opt-in **Load all replies** button in the Quote posts header (concurrency 4, live progress counter, and a Cancel control).
 
 ![Threadline showing @divy.zone quote post expanded inline with its nested reply thread inside a tinted well and sienna rail, without modals or scroll jump](screenshots/quote-replies.png)
 
 ### Live search, sort, and filter
 
-Search matches case-insensitively across post text, display names, and `@handles` across direct replies, nested chains, quote posts, and loaded quote replies, highlighting hits with `<mark>`, auto-expanding matching branches, and reporting exact counts. Sort by **Most engaged** (default), **Most replied**, **Oldest**, or **Newest**, and filter by **All**, **With replies**, or **Without replies**.
+Search matches case-insensitively across post text, display names, and `@handles` across direct replies, nested chains, quote posts, and loaded quote replies, highlighting hits with `<mark>`, auto-expanding matching branches, labelling reply-only matches (`Matched in a reply by @handle`), and reporting results in plain sentences. Sort by **Most engaged** (default), **Most replied**, **Oldest**, or **Newest**, and filter by **All**, **With replies**, or **Without replies**.
 
-![Threadline search and filter state showing sticky search toolbar with Looking query, With replies filter, exact result counts, and highlighted matches inside loaded quote replies](screenshots/search.png)
+![Threadline search and filter state showing sticky search toolbar with Looking query, With replies filter, sentence status, reply match context, and highlighted matches inside loaded quote replies](screenshots/search.png)
 
 ### Mobile layout (390x844)
 
 On narrow viewports (`<= 920px`), Threadline switches to a single column with `16px` gutters, a static URL bar so vertical space is preserved, a sticky `44px` jump strip (`Original`, `Replies`, `Quotes`) with the `2px` reading progress line, minimum `44x44px` tap targets, and nesting capped visually at depth 4 with explicit `Replying to @handle` lines for deeper replies.
 
-![Threadline mobile layout at 390x844 showing single-column reading flow, sticky section jump strip, full root post, and labelled direct-versus-quote summary bar](screenshots/mobile.png)
+![Threadline mobile layout at 390x844 showing single-column reading flow, sticky section jump strip, full root post, and compact discussion summary](screenshots/mobile.png)
+
+![Threadline mobile quote stream at 390x844 after using the Quotes jump link, showing the Quote posts header, ranking subtitle, and the first two quote entries](screenshots/mobile-quotes.png)
 
 ## Keyboard shortcuts
 
@@ -85,14 +87,14 @@ Measured in headless Google Chrome via `npm run screenshot` (`scripts/screenshot
 
 | Scenario | Root rendered | Quotes ready | Total load | Target |
 |---|---|---|---|---|
-| Example 1 (`atmospheregroups.org/3n3my6azrwc2b`, 1 direct reply, 21 quotes) cold | 446 ms | 570 ms | 584 ms | < 1,000 ms |
-| Example 1 `localStorage` cache hit (background revalidation: 89 ms) | 1 ms | 1 ms | 1 ms | < 200 ms |
-| Example 2 (`bsky.app/3n25midjy722x`, 81 reported / 76 loaded direct replies + 92 nested, 27 available quotes) cold | 495 ms | 456 ms | 510 ms | < 1,500 ms |
+| Example 1 (`atmospheregroups.org/3n3my6azrwc2b`, 1 direct reply, 21 quotes) cold | 423 ms | 466 ms | 467 ms | < 1,000 ms |
+| Example 1 `localStorage` cache hit (background revalidation: 143 ms) | 0 ms | 0 ms | 0 ms | < 200 ms |
+| Example 2 (`bsky.app/3n25midjy722x`, 81 reported / 76 loaded direct replies + 92 nested, 27 available quotes) cold | 800 ms | 508 ms | 817 ms | < 1,500 ms |
 
-- Shipped static code (`styles.css` + `js/*.js`): `128.2 KB` uncompressed, `29.4 KB` gzipped (budget `< 40 KB`), zero runtime dependencies.
+- Shipped static code (`styles.css` + `js/*.js`): `134.4 KB` uncompressed, `30.8 KB` gzipped (budget `< 40 KB`), zero runtime dependencies.
 - Initial load makes exactly 1 `getPostThread` request (zero quote-reply fetches until requested).
 - Expanding `@divy.zone` makes 1 network request with 0px scroll delta; collapsing and re-expanding makes 0 network requests.
-- Mobile 390x844: 0px horizontal overflow (`scrollWidth = 390`), 86 interactive controls checked with 0 below 44x44px, 47 deep replies (depth 4+) at minimum width 301px.
+- Mobile 390x844: 0px horizontal overflow (`scrollWidth = 390`), 85 interactive controls checked with 0 below 44x44px, 47 deep replies (depth 4+) at minimum width 301px, and the `Quotes` jump link lands with the section header (`y = 64px`) and first two quote entries cleanly visible below the `47px` jump strip.
 
 ## Tests and verification
 

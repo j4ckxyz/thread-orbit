@@ -267,11 +267,25 @@ export function filterReplyTree(nodes, { query = '', filter = 'all', isTopLevel 
   return { nodes: out, matchCount, directMatchCount, nestedMatchCount };
 }
 
+function collectMatchingReplyHandles(nodes, out = []) {
+  for (const node of nodes || []) {
+    if (node.selfMatches && node.post?.author?.handle) {
+      out.push(node.post.author.handle);
+    }
+    if (node.children?.length) {
+      collectMatchingReplyHandles(node.children, out);
+    }
+  }
+  return out;
+}
+
 export function filterQuotes(quotes, { query = '', filter = 'all' } = {}) {
   const q = normaliseSearchQuery(query);
   const items = [];
   let quoteMatches = 0;
   let quoteReplyMatches = 0;
+  let quoteMatchedOnlyInReplies = 0;
+  let quoteOnlyReplyMatchCount = 0;
   let unloadedWithRepliesCount = 0;
 
   for (const quote of quotes || []) {
@@ -286,6 +300,7 @@ export function filterQuotes(quotes, { query = '', filter = 'all' } = {}) {
     const selfMatches = q ? matchesPostSearch(quote.post, q) : true;
     let matchingReplyTree = quote.replyTree;
     let replyMatchCount = 0;
+    let matchingReplyHandles = [];
 
     if (q && quote.repliesLoaded && quote.replyTree?.replies?.length) {
       const res = filterReplyTree(quote.replyTree.replies, {
@@ -295,15 +310,21 @@ export function filterQuotes(quotes, { query = '', filter = 'all' } = {}) {
       });
       matchingReplyTree = { ...quote.replyTree, replies: res.nodes };
       replyMatchCount = res.matchCount;
+      matchingReplyHandles = collectMatchingReplyHandles(res.nodes);
     }
 
     if (!q || selfMatches || replyMatchCount > 0) {
       if (q && selfMatches) quoteMatches += 1;
       if (q && replyMatchCount > 0) quoteReplyMatches += replyMatchCount;
+      if (q && !selfMatches && replyMatchCount > 0) {
+        quoteMatchedOnlyInReplies += 1;
+        quoteOnlyReplyMatchCount += replyMatchCount;
+      }
       items.push({
         quote,
         selfMatches: Boolean(q && selfMatches),
         replyMatchCount,
+        matchingReplyHandles,
         matchingReplyTree,
       });
     }
@@ -313,6 +334,8 @@ export function filterQuotes(quotes, { query = '', filter = 'all' } = {}) {
     items,
     quoteMatches: q ? quoteMatches : items.length,
     quoteReplyMatches,
+    quoteMatchedOnlyInReplies,
+    quoteOnlyReplyMatchCount,
     unloadedWithRepliesCount,
   };
 }
@@ -346,14 +369,6 @@ export function buildUrlSearch({ url = '', q = '', sort = 'engaged', filter = 'a
   return str ? `?${str}` : '';
 }
 
-function collectAuthorsFromTree(nodes, set) {
-  for (const node of nodes || []) {
-    const id = node.post?.author?.did || node.post?.author?.handle;
-    if (id) set.add(id);
-    if (node.children?.length) collectAuthorsFromTree(node.children, set);
-  }
-}
-
 export function computeThreadSummary(threadState) {
   if (!threadState?.root) return null;
   const { root, replyTree, quotes = [], meta = {} } = threadState;
@@ -367,11 +382,6 @@ export function computeThreadSummary(threadState) {
   let loadedQuoteThreadsCount = 0;
   let totalQuotesWithReplies = 0;
 
-  const authors = new Set();
-  const rootId = root.author?.did || root.author?.handle;
-  if (rootId) authors.add(rootId);
-  collectAuthorsFromTree(replyTree?.replies || [], authors);
-
   for (const q of quotes) {
     const rc = Number(q.post?.counts?.replies) || 0;
     quoteRepliesTotal += rc;
@@ -380,14 +390,8 @@ export function computeThreadSummary(threadState) {
       if (q.repliesLoaded) loadedQuoteThreadsCount += 1;
       else unloadedQuotesWithReplies += 1;
     }
-    const id = q.post?.author?.did || q.post?.author?.handle;
-    if (id) authors.add(id);
-    if (q.repliesLoaded && q.replyTree?.replies?.length) {
-      collectAuthorsFromTree(q.replyTree.replies, authors);
-    }
   }
 
-  const byEngaged = sortQuotes(quotes, 'engaged');
   const byReplied = sortQuotes(
     quotes.filter((q) => (q.post?.counts?.replies || 0) > 0),
     'replied',
@@ -402,10 +406,8 @@ export function computeThreadSummary(threadState) {
     unavailableQuotes: Number(meta.unavailableQuotes) || 0,
     hitFetchCap: Boolean(meta.hitFetchCap),
     quoteRepliesTotal,
-    uniqueAuthors: authors.size,
-    mostEngagedQuote: byEngaged[0] || null,
     mostRepliedQuote: byReplied[0] || null,
-    notableQuotes: byEngaged.slice(0, 3),
+    mostDiscussedQuotes: byReplied.slice(0, 3),
     unloadedQuotesWithReplies,
     loadedQuoteThreadsCount,
     totalQuotesWithReplies,
@@ -432,6 +434,105 @@ export function pluralise(count, singular, plural = `${singular}s`) {
 export function formatCountWithUnit(count, singular, plural = `${singular}s`) {
   const n = Math.max(0, Number(count) || 0);
   return `${formatCount(n)} ${pluralise(n, singular, plural)}`;
+}
+
+export function formatReplyBreakdown(direct, nested = 0) {
+  const d = Math.max(0, Number(direct) || 0);
+  const n = Math.max(0, Number(nested) || 0);
+  if (d === 0 && n === 0) return '0 direct replies';
+  if (n === 0) return formatCountWithUnit(d, 'direct reply', 'direct replies');
+  if (d === 0) return formatCountWithUnit(n, 'nested reply', 'nested replies');
+  return `${formatCountWithUnit(d + n, 'reply', 'replies')} in this thread (${formatCount(d)} direct, ${formatCount(n)} nested)`;
+}
+
+export function formatDirectSectionCount(direct, nested = 0) {
+  const d = Math.max(0, Number(direct) || 0);
+  const n = Math.max(0, Number(nested) || 0);
+  if (n > 0) return `${formatCount(d)} direct, ${formatCount(n)} nested`;
+  return `${formatCount(d)} direct`;
+}
+
+export function describeDiscussionBalance(directCount, quoteCount) {
+  const d = Math.max(0, Number(directCount) || 0);
+  const q = Math.max(0, Number(quoteCount) || 0);
+  if (d === 0 && q === 0) return 'No direct replies or quote posts yet.';
+  if (d === 0) return 'All of the discussion is in quote posts.';
+  if (q === 0) return 'All of the discussion is in direct replies.';
+  if (q > d * 1.25) return 'Most of the discussion is in quote posts.';
+  if (d > q * 1.25) return 'Most of the discussion is in direct replies.';
+  return 'The discussion is split between direct replies and quote posts.';
+}
+
+export function formatQuoteMatchContext(replyMatchCount, matchingReplyHandles = []) {
+  const count = Math.max(0, Number(replyMatchCount) || 0);
+  if (count === 0) return '';
+  if (count === 1) {
+    const handle = matchingReplyHandles?.[0];
+    return handle ? `Matched in a reply by @${handle}` : 'Matched in a reply';
+  }
+  return `Matched in ${formatCountWithUnit(count, 'reply', 'replies')}`;
+}
+
+function joinWithAnd(parts) {
+  if (parts.length <= 1) return parts[0] || '';
+  if (parts.length === 2) return `${parts[0]} and ${parts[1]}`;
+  return `${parts.slice(0, -1).join(', ')}, and ${parts[parts.length - 1]}`;
+}
+
+export function formatSearchStatus({
+  directMatches = 0,
+  nestedMatches = 0,
+  quoteMatches = 0,
+  quoteMatchedOnlyInReplies = 0,
+  quoteOnlyReplyMatchCount = 0,
+  quoteReplyMatches = 0,
+  unloadedWithRepliesCount = 0,
+} = {}) {
+  const d = Math.max(0, Number(directMatches) || 0);
+  const n = Math.max(0, Number(nestedMatches) || 0);
+  const q = Math.max(0, Number(quoteMatches) || 0);
+  const qOnly = Math.max(0, Number(quoteMatchedOnlyInReplies) || 0);
+  const qOnlyReplies = Math.max(0, Number(quoteOnlyReplyMatchCount) || 0);
+  const qReplies = Math.max(0, Number(quoteReplyMatches) || 0);
+  const unloaded = Math.max(0, Number(unloadedWithRepliesCount) || 0);
+
+  const baseParts = [];
+  if (d > 0) baseParts.push(formatCountWithUnit(d, 'direct reply', 'direct replies'));
+  if (n > 0) baseParts.push(formatCountWithUnit(n, 'nested reply', 'nested replies'));
+  if (q > 0) baseParts.push(formatCountWithUnit(q, 'quote post', 'quote posts'));
+
+  let replyOnlyClause = '';
+  if (qOnly === 1) {
+    const count = qOnlyReplies || qReplies || 1;
+    replyOnlyClause =
+      count === 1
+        ? '1 quote post matched inside a reply'
+        : `1 quote post matched inside ${formatCountWithUnit(count, 'reply', 'replies')}`;
+  } else if (qOnly > 1) {
+    replyOnlyClause = `${formatCountWithUnit(qOnly, 'quote post', 'quote posts')} matched inside replies`;
+  }
+
+  let sentence = '';
+  if (!baseParts.length && !replyOnlyClause) {
+    sentence = 'No matching posts.';
+  } else if (!baseParts.length && replyOnlyClause) {
+    sentence = `${replyOnlyClause}.`;
+  } else {
+    const isSingular = baseParts.length === 1 && d + n + q === 1;
+    const verb = isSingular ? 'matches' : 'match';
+    if (replyOnlyClause) {
+      sentence = `${joinWithAnd(baseParts)} ${verb}, and ${replyOnlyClause}.`;
+    } else if (qReplies > 0) {
+      sentence = `${joinWithAnd(baseParts)} ${verb}, with ${formatCountWithUnit(qReplies, 'matching reply', 'matching replies')} inside quote posts.`;
+    } else {
+      sentence = `${joinWithAnd(baseParts)} ${verb}.`;
+    }
+  }
+
+  if (unloaded > 0) {
+    return `${sentence} Some quote replies are not loaded. Load all replies to search them.`;
+  }
+  return sentence;
 }
 
 export function formatTimestamp(iso) {

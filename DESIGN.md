@@ -7,7 +7,7 @@ Threadline is designed as an authored reading dossier rather than a social feed 
 - **Post prose:** `Literata` (variable optical size, weights 400 to 600, italic, latin subset, `display=swap`), chosen for sustained screen reading.
   - Original post: `18.5px` (`18px` on mobile), line-height `1.62`, measure capped at `66ch`.
   - Direct replies, nested replies, and quote posts: `16px`, line-height `1.58`, measure capped at `66ch`.
-- **Interface and metadata:** `IBM Plex Sans` (weights 400, 500, 600, latin subset, `display=swap`) with `font-variant-numeric: tabular-nums lining-nums` for counts, timestamps, engagement scores, and quote ranks.
+- **Interface and metadata:** `IBM Plex Sans` (weights 400, 500, 600, latin subset, `display=swap`) with `font-variant-numeric: tabular-nums lining-nums` for counts, timestamps, and quote ranks. All metadata sits at `12px` or larger in `--ink-secondary` (`7.62:1` on light page, `8.38:1` on dark page).
 - **Avoided patterns:** no Inter, no all-caps eyebrows, no decorative monospace, and no middle-dot metadata chains.
 
 ## Colour palettes
@@ -25,12 +25,12 @@ Cool stone paper with a faint green cast rather than clinical white or warm crea
 | `--bg-well` | `#e5eae6` | Inline quote-reply well and nested quote embeds | subtle recess |
 | `--bg-well-hover` | `#dce3de` | Hover tint for quiet rail buttons | interactive |
 | `--ink-primary` | `#18201c` | Primary prose and headings | 14.62:1 (15.72:1 on surface) |
-| `--ink-secondary` | `#434e48` | Secondary copy, handles, counts | 7.62:1 |
-| `--ink-muted` | `#5a6660` | Timestamps, rank indices, quiet notes | 5.27:1 |
+| `--ink-secondary` | `#434e48` | Secondary copy, handles, timestamps, counts, quote ranks, status notes | 7.62:1 (8.19:1 on surface, 7.12:1 on well) |
+| `--ink-muted` | `#5a6660` | Input placeholders and search icon | 5.27:1 |
 | `--rule` | `#d2dad4` | Hairline post separators | structural |
 | `--rule-strong` | `#b8c3bb` | Section dividers and nested thread rails | structural |
-| `--accent` | `#1b5696` | Editorial cobalt for links, focus rings, progress line | 6.55:1 |
-| `--accent-soft` | `#dce7f3` | Text selection background | highlight |
+| `--accent` | `#1b5696` | Editorial cobalt for links, focus rings, progress line | 6.55:1 (5.95:1 on accent-soft) |
+| `--accent-soft` | `#dce7f3` | Active filter tint and text selection background | highlight |
 | `--reply-pine` | `#1d6652` | Direct replies section rule, split bar, author badge | 6.00:1 |
 | `--reply-pine-soft` | `#d7e8e1` | Root author reply badge tint | semantic |
 | `--quote-sienna` | `#8c4b1c` | Quote posts section rule, split bar, reply well edge | 5.88:1 |
@@ -49,12 +49,12 @@ Warm reading-lamp paper rather than pure `#000000` black or cold blue-grey.
 | `--bg-well` | `#282521` | Inline quote-reply well and nested quote embeds | subtle recess |
 | `--bg-well-hover` | `#312d28` | Hover tint for quiet rail buttons | interactive |
 | `--ink-primary` | `#ece8e0` | Primary prose and headings | 14.80:1 (13.61:1 on surface) |
-| `--ink-secondary` | `#b6b0a4` | Secondary copy, handles, counts | 8.38:1 |
-| `--ink-muted` | `#918b7f` | Timestamps, rank indices, quiet notes | 5.34:1 |
+| `--ink-secondary` | `#b6b0a4` | Secondary copy, handles, timestamps, counts, quote ranks, status notes | 8.38:1 (7.71:1 on surface, 7.07:1 on well) |
+| `--ink-muted` | `#918b7f` | Input placeholders and search icon | 5.34:1 |
 | `--rule` | `#312d28` | Hairline post separators | structural |
 | `--rule-strong` | `#453f38` | Section dividers and nested thread rails | structural |
-| `--accent` | `#78b2f0` | Calm azure for links, focus rings, progress line | 8.12:1 |
-| `--accent-soft` | `#203042` | Text selection background | highlight |
+| `--accent` | `#78b2f0` | Calm azure for links, focus rings, progress line | 8.12:1 (6.03:1 on accent-soft) |
+| `--accent-soft` | `#203042` | Active filter tint and text selection background | highlight |
 | `--reply-pine` | `#5fb89c` | Direct replies section rule, split bar, author badge | 7.60:1 |
 | `--reply-pine-soft` | `#1c3029` | Root author reply badge tint | semantic |
 | `--quote-sienna` | `#d99a59` | Quote posts section rule, split bar, reply well edge | 7.51:1 |

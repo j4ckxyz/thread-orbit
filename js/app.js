@@ -18,6 +18,8 @@ import {
   filterReplyTree,
   formatCount,
   formatCountWithUnit,
+  formatDirectSectionCount,
+  formatSearchStatus,
   normaliseSearchQuery,
   parseBlueskyPostInput,
   parseUrlState,
@@ -130,6 +132,8 @@ class ThreadlineApp {
     this.repliesFooter = document.getElementById('replies-footer');
 
     this.quotesHeadingCount = document.getElementById('quotes-heading-count');
+    this.quotesSubtitleText = document.getElementById('quotes-subtitle-text');
+    this.quotesFormulaHelp = document.getElementById('quotes-formula-help');
     this.loadAllRepliesBtn = document.getElementById('load-all-replies-btn');
     this.bulkProgressWrap = document.getElementById('bulk-progress-wrap');
     this.bulkProgressText = document.getElementById('bulk-progress-text');
@@ -264,7 +268,7 @@ class ThreadlineApp {
         const target = document.getElementById(targetId);
         if (!target) return;
         e.preventDefault();
-        target.scrollIntoView({ behavior: this._prefersReducedMotion() ? 'auto' : 'smooth', block: 'start' });
+        target.scrollIntoView({ behavior: 'instant', block: 'start' });
         const heading = target.querySelector('h2[tabindex="-1"]') || target;
         heading.focus({ preventScroll: true });
       });
@@ -564,40 +568,29 @@ class ThreadlineApp {
   }
 
   _renderToolbarStatus({ q, filteredReplies, filteredQuotes, summary }) {
-    const parts = [];
     const unloaded = summary.unloadedQuotesWithReplies;
 
     if (q) {
-      const replyMatches = filteredReplies.matchCount;
-      const quoteMatches = filteredQuotes.quoteMatches;
-      const quoteReplyMatches = filteredQuotes.quoteReplyMatches;
+      this.toolbarStatus.textContent = formatSearchStatus({
+        directMatches: filteredReplies.directMatchCount,
+        nestedMatches: filteredReplies.nestedMatchCount,
+        quoteMatches: filteredQuotes.quoteMatches,
+        quoteMatchedOnlyInReplies: filteredQuotes.quoteMatchedOnlyInReplies,
+        quoteOnlyReplyMatchCount: filteredQuotes.quoteOnlyReplyMatchCount,
+        quoteReplyMatches: filteredQuotes.quoteReplyMatches,
+        unloadedWithRepliesCount: unloaded,
+      });
+      return;
+    }
 
-      let countText = `${formatCountWithUnit(replyMatches, 'reply', 'replies')}, ${formatCountWithUnit(quoteMatches, 'quote')}`;
-      if (quoteReplyMatches > 0) {
-        countText += `, ${formatCountWithUnit(quoteReplyMatches, 'quote reply', 'quote replies')}`;
-      }
-      parts.push(countText);
-
-      if (unloaded > 0) {
-        if (replyMatches === 0 && quoteMatches === 0 && quoteReplyMatches === 0) {
-          parts.push(
-            `${formatCountWithUnit(unloaded, 'quote thread', 'quote threads')} with replies ${unloaded === 1 ? 'is' : 'are'} not loaded yet. Use Load all replies to search inside them.`,
-          );
-        } else {
-          parts.push(
-            `Quote replies load on demand (${formatCountWithUnit(unloaded, 'thread')} not yet searched).`,
-          );
-        }
-      }
-    } else if (this.filter !== 'all') {
+    const parts = [];
+    if (this.filter !== 'all') {
       parts.push(
         `Showing ${formatCountWithUnit(filteredReplies.nodes.length, 'direct reply', 'direct replies')} and ${formatCountWithUnit(filteredQuotes.items.length, 'quote post', 'quote posts')}.`,
       );
-      if (unloaded > 0) {
-        parts.push('Quote replies load on demand.');
-      }
-    } else if (unloaded > 0) {
-      parts.push('Quote replies load on demand.');
+    }
+    if (unloaded > 0) {
+      parts.push('Some quote replies are not loaded. Load all replies to search them.');
     }
 
     this.toolbarStatus.textContent = parts.join(' ');
@@ -609,11 +602,9 @@ class ThreadlineApp {
     const nestedLoaded = summary.nestedLoaded;
 
     if (q || this.filter !== 'all') {
-      this.repliesHeadingCount.textContent = `${formatCount(nodes.length)} of ${formatCount(totalDirect)}`;
-    } else if (nestedLoaded > 0) {
-      this.repliesHeadingCount.textContent = `${formatCount(totalDirect)} (${formatCount(nestedLoaded)} nested)`;
+      this.repliesHeadingCount.textContent = `${formatCount(nodes.length)} of ${formatCount(totalDirect)} direct`;
     } else {
-      this.repliesHeadingCount.textContent = formatCount(totalDirect);
+      this.repliesHeadingCount.textContent = formatDirectSectionCount(totalDirect, nestedLoaded);
     }
 
     const hasNestedBranches = nodes.some((n) => n.children?.length > 0);
@@ -694,9 +685,25 @@ class ThreadlineApp {
     }
   }
 
+  _syncQuotesSubtitle() {
+    if (!this.quotesSubtitleText) return;
+    const labels = {
+      engaged: 'Ranked by engagement, most first',
+      replied: 'Ranked by direct replies, most first',
+      oldest: 'Ordered oldest first',
+      newest: 'Ordered newest first',
+    };
+    this.quotesSubtitleText.textContent = labels[this.sort] || labels.engaged;
+    if (this.quotesFormulaHelp) {
+      this.quotesFormulaHelp.hidden = this.sort !== 'engaged';
+    }
+  }
+
   _renderQuotesSection(filteredQuotes, summary, rootAuthorDid, q) {
     const items = filteredQuotes.items;
     const totalQuotes = summary.quoteCount;
+
+    this._syncQuotesSubtitle();
 
     if (this.threadState.quotesPending) {
       this.quotesHeadingCount.textContent = formatCount(summary.quoteReported);
@@ -753,6 +760,7 @@ class ThreadlineApp {
 
       const rowObj = createQuoteEntryElement(item, {
         rank: idx + 1,
+        totalQuotes: items.length,
         rootUri: this.threadState.uri,
         rootAuthorDid,
         query: this.query,
@@ -1262,7 +1270,7 @@ class ThreadlineApp {
   _updateActiveSectionMarker() {
     if (this.workspace.hidden) return;
     const sectionIds = ['section-original', 'section-summary', 'section-replies', 'section-quotes'];
-    const threshold = window.innerWidth <= 920 ? 90 : 140;
+    const threshold = window.innerWidth <= 920 ? 90 : 156;
     let activeId = sectionIds[0];
 
     for (const id of sectionIds) {

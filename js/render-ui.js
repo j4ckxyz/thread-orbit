@@ -2,9 +2,12 @@ import {
   INITIAL_CHILDREN_PER_BRANCH,
   INITIAL_DIRECT_REPLIES,
   INITIAL_REPLY_DEPTH,
+  describeDiscussionBalance,
   findSearchMatchRanges,
   formatCount,
   formatCountWithUnit,
+  formatQuoteMatchContext,
+  formatReplyBreakdown,
   formatTimestamp,
   parseFacetSegments,
   pluralise,
@@ -38,17 +41,11 @@ export function renderHighlightedText(container, text, query = '') {
   }
 }
 
-export function externalLink(href, label) {
-  const a = h('a', 'external-link');
-  a.href = href;
-  a.target = '_blank';
-  a.rel = 'noopener noreferrer';
-  a.appendChild(document.createTextNode(label));
-
+function createExternalIcon(size = 12) {
   const ns = 'http://www.w3.org/2000/svg';
   const svg = document.createElementNS(ns, 'svg');
-  svg.setAttribute('width', '12');
-  svg.setAttribute('height', '12');
+  svg.setAttribute('width', String(size));
+  svg.setAttribute('height', String(size));
   svg.setAttribute('viewBox', '0 0 16 16');
   svg.setAttribute('fill', 'none');
   svg.setAttribute('aria-hidden', 'true');
@@ -59,7 +56,34 @@ export function externalLink(href, label) {
   p.setAttribute('stroke-linecap', 'round');
   p.setAttribute('stroke-linejoin', 'round');
   svg.appendChild(p);
-  a.appendChild(svg);
+  return svg;
+}
+
+function createChevronIcon() {
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns, 'svg');
+  svg.setAttribute('class', 'disclosure-chevron');
+  svg.setAttribute('width', '12');
+  svg.setAttribute('height', '12');
+  svg.setAttribute('viewBox', '0 0 16 16');
+  svg.setAttribute('fill', 'none');
+  svg.setAttribute('aria-hidden', 'true');
+  const p = document.createElementNS(ns, 'path');
+  p.setAttribute('d', 'M4 6.25 8 10.25l4-4');
+  p.setAttribute('stroke', 'currentColor');
+  p.setAttribute('stroke-width', '1.5');
+  p.setAttribute('stroke-linecap', 'round');
+  p.setAttribute('stroke-linejoin', 'round');
+  svg.appendChild(p);
+  return svg;
+}
+
+export function externalLink(href, label) {
+  const a = h('a', 'external-link');
+  a.href = href;
+  a.target = '_blank';
+  a.rel = 'noopener noreferrer';
+  a.append(document.createTextNode(label), createExternalIcon(12));
   return a;
 }
 
@@ -182,7 +206,7 @@ function renderAvatar(author, small = false) {
   return h('span', `${cls} post-avatar-fallback`, initial);
 }
 
-function renderAuthorRow(post, { small = false, query = '', isRootAuthor = false } = {}) {
+function renderAuthorRow(post, { small = false, query = '', isRootAuthor = false, isRootPost = false } = {}) {
   const row = h('div', 'post-author-row');
   const idWrap = h('div', 'post-author-id');
   idWrap.appendChild(renderAvatar(post.author, small));
@@ -203,12 +227,30 @@ function renderAuthorRow(post, { small = false, query = '', isRootAuthor = false
 
   const right = h('div', 'post-meta-right');
   const timeText = formatTimestamp(post.createdAt);
-  if (timeText) {
-    const t = h('time', '', timeText);
-    t.dateTime = post.createdAt;
-    right.appendChild(t);
+
+  if (isRootPost) {
+    if (timeText) {
+      const t = h('time', '', timeText);
+      t.dateTime = post.createdAt;
+      right.appendChild(t);
+    }
+    right.appendChild(externalLink(post.url, 'Open on Bluesky'));
+  } else {
+    const a = h('a', 'post-time-link');
+    a.href = post.url;
+    a.target = '_blank';
+    a.rel = 'noopener noreferrer';
+    const label = `Open @${post.author.handle}'s post on Bluesky`;
+    a.setAttribute('aria-label', label);
+    a.title = label;
+    if (timeText) {
+      const t = h('time', '', timeText);
+      t.dateTime = post.createdAt;
+      a.appendChild(t);
+    }
+    a.appendChild(createExternalIcon(11));
+    right.appendChild(a);
   }
-  right.appendChild(externalLink(post.url, 'Open on Bluesky'));
 
   row.append(idWrap, right);
   return row;
@@ -218,7 +260,7 @@ export function renderRootPost(container, root, query = '') {
   container.textContent = '';
   if (!root) return;
 
-  container.appendChild(renderAuthorRow(root, { small: false, query }));
+  container.appendChild(renderAuthorRow(root, { small: false, query, isRootPost: true }));
 
   const prose = h('p', 'root-prose');
   renderRichText(prose, root.text, root.facets, query);
@@ -251,40 +293,9 @@ export function renderSummary(container, summary, { onJumpQuote }) {
   container.textContent = '';
   if (!summary) return;
 
-  const facts = h('ul', 'summary-facts');
-
-  const directLi = h('li');
-  directLi.append(
-    h('strong', '', formatCount(summary.directReported)),
-    ` direct ${pluralise(summary.directReported, 'reply', 'replies')}`,
+  container.appendChild(
+    h('p', 'summary-lead', describeDiscussionBalance(summary.directReported, summary.quoteCount)),
   );
-  if (summary.nestedLoaded > 0) {
-    directLi.append(` (${formatCount(summary.nestedLoaded)} nested)`);
-  }
-  facts.appendChild(directLi);
-
-  const quoteLi = h('li');
-  quoteLi.append(
-    h('strong', '', formatCount(summary.quoteCount)),
-    ` ${pluralise(summary.quoteCount, 'quote post', 'quote posts')}`,
-  );
-  facts.appendChild(quoteLi);
-
-  const qRepLi = h('li');
-  qRepLi.append(
-    h('strong', '', formatCount(summary.quoteRepliesTotal)),
-    ` ${pluralise(summary.quoteRepliesTotal, 'reply', 'replies')} in quote threads`,
-  );
-  facts.appendChild(qRepLi);
-
-  const authorsLi = h('li');
-  authorsLi.append(
-    h('strong', '', formatCount(summary.uniqueAuthors)),
-    ` unique ${pluralise(summary.uniqueAuthors, 'author', 'authors')} in loaded posts`,
-  );
-  facts.appendChild(authorsLi);
-
-  container.appendChild(facts);
 
   // 6px direct-vs-quote split bar with text labels and counts on both sides
   const split = h('div', 'summary-split');
@@ -330,41 +341,35 @@ export function renderSummary(container, summary, { onJumpQuote }) {
   split.appendChild(bar);
   container.appendChild(split);
 
-  // Jump anchors for most engaged & most replied quote
-  if (summary.mostEngagedQuote || summary.mostRepliedQuote) {
-    const anchors = h('div', 'summary-anchors');
+  const details = h('div', 'summary-details');
 
-    if (summary.mostEngagedQuote) {
-      const q = summary.mostEngagedQuote;
-      const item = h('span');
-      item.append('Most engaged quote: ');
-      const btn = h(
-        'button',
-        'summary-anchor-btn',
-        `@${q.post.author.handle} (score ${formatCount(q.post.score)})`,
-      );
-      btn.type = 'button';
-      btn.addEventListener('click', () => onJumpQuote?.(q.post.uri));
-      item.appendChild(btn);
-      anchors.appendChild(item);
-    }
+  if (summary.quoteRepliesTotal > 0) {
+    details.appendChild(
+      h(
+        'p',
+        'summary-line',
+        `${formatCountWithUnit(summary.quoteRepliesTotal, 'reply', 'replies')} inside quote posts.`,
+      ),
+    );
+  }
 
-    if (summary.mostRepliedQuote) {
-      const q = summary.mostRepliedQuote;
-      const item = h('span');
-      item.append('Most replied quote: ');
-      const btn = h(
-        'button',
-        'summary-anchor-btn',
-        `@${q.post.author.handle} (${formatCountWithUnit(q.post.counts.replies, 'reply', 'replies')})`,
-      );
-      btn.type = 'button';
-      btn.addEventListener('click', () => onJumpQuote?.(q.post.uri));
-      item.appendChild(btn);
-      anchors.appendChild(item);
-    }
+  if (summary.mostRepliedQuote) {
+    const q = summary.mostRepliedQuote;
+    const p = h('p', 'summary-line');
+    p.append('Most discussed quote: ');
+    const btn = h(
+      'button',
+      'summary-anchor-btn',
+      `@${q.post.author.handle}, ${formatCountWithUnit(q.post.counts.replies, 'reply', 'replies')}`,
+    );
+    btn.type = 'button';
+    btn.addEventListener('click', () => onJumpQuote?.(q.post.uri));
+    p.append(btn, '.');
+    details.appendChild(p);
+  }
 
-    container.appendChild(anchors);
+  if (details.childNodes.length) {
+    container.appendChild(details);
   }
 
   const notes = [];
@@ -400,25 +405,29 @@ export function renderContentsRail({
   mobileQuotesCount.textContent = `(${formatCount(summary.quoteCount)})`;
 
   railNotableList.textContent = '';
-  if (!summary.notableQuotes.length) {
+  const discussed = summary.mostDiscussedQuotes || [];
+  if (!discussed.length) {
     railNotable.hidden = true;
     return;
   }
 
   railNotable.hidden = false;
-  for (const q of summary.notableQuotes) {
+  for (const q of discussed) {
     const li = h('li');
     const btn = h('button', 'rail-notable-btn');
     btn.type = 'button';
-    const metaParts = [];
-    if (q.post.counts.replies > 0) {
-      metaParts.push(formatCountWithUnit(q.post.counts.replies, 'reply', 'replies'));
+
+    btn.appendChild(h('span', 'rail-notable-handle', `@${q.post.author.handle}`));
+
+    const excerptText = String(q.post.text || '').replace(/\s+/g, ' ').trim();
+    if (excerptText) {
+      btn.appendChild(h('span', 'rail-notable-excerpt', excerptText));
     }
-    metaParts.push(`score ${formatCount(q.post.score)}`);
-    btn.append(
-      h('span', 'rail-notable-handle', `@${q.post.author.handle}`),
-      h('span', 'rail-notable-meta', metaParts.join(', ')),
+
+    btn.appendChild(
+      h('span', 'rail-notable-meta', formatCountWithUnit(q.post.counts.replies, 'reply', 'replies')),
     );
+
     btn.addEventListener('click', () => onJumpQuote?.(q.post.uri));
     li.appendChild(btn);
     railNotableList.appendChild(li);
@@ -429,6 +438,15 @@ function countSubtreeNodes(nodes) {
   let total = 0;
   for (const n of nodes || []) {
     total += 1 + countSubtreeNodes(n.children);
+  }
+  return total;
+}
+
+function countMatchingNodes(nodes) {
+  let total = 0;
+  for (const n of nodes || []) {
+    if (n.selfMatches) total += 1;
+    total += countMatchingNodes(n.children);
   }
   return total;
 }
@@ -460,6 +478,7 @@ export function renderReplyTree(
 
   nodes.forEach((node, idx) => {
     const itemDepth = node.depth || depth;
+    const isNested = isQuoteWell || itemDepth > 1;
     const li = h('li', 'reply-item');
     li.setAttribute('data-depth', String(itemDepth));
 
@@ -476,7 +495,7 @@ export function renderReplyTree(
     }
 
     const isRootAuthor = Boolean(rootAuthorDid && node.post.author.did === rootAuthorDid);
-    card.appendChild(renderAuthorRow(node.post, { small: true, query, isRootAuthor }));
+    card.appendChild(renderAuthorRow(node.post, { small: true, query, isRootAuthor, isRootPost: false }));
 
     const prose = h('p', 'post-prose');
     renderRichText(prose, node.post.text, node.post.facets, query);
@@ -492,8 +511,9 @@ export function renderReplyTree(
     const foot = h('div', 'post-foot');
     const c = node.post.counts;
     foot.appendChild(h('span', 'post-stat', formatCountWithUnit(c.likes, 'like')));
-    if (c.reposts > 0) foot.appendChild(h('span', 'post-stat', formatCountWithUnit(c.reposts, 'repost')));
-    if (c.replies > 0) foot.appendChild(h('span', 'post-stat', formatCountWithUnit(c.replies, 'reply', 'replies')));
+    if (!isNested && c.reposts > 0) {
+      foot.appendChild(h('span', 'post-stat', formatCountWithUnit(c.reposts, 'repost')));
+    }
 
     const children = node.children || [];
     const descendantTotal = countSubtreeNodes(children);
@@ -513,22 +533,19 @@ export function renderReplyTree(
         branchExpanded = !startsCollapsedTopLevel && itemDepth < INITIAL_REPLY_DEPTH;
       }
 
-      const toggleBtn = h(
-        'button',
-        'disclosure-btn',
-        branchExpanded
-          ? `Hide ${formatCountWithUnit(descendantTotal, 'reply', 'replies')}`
-          : `Show ${formatCountWithUnit(descendantTotal, 'reply', 'replies')}`,
-      );
+      const nestedLabel = formatCountWithUnit(descendantTotal, 'nested reply', 'nested replies');
+      const toggleLabel = branchExpanded ? `Hide ${nestedLabel}` : nestedLabel;
+      const toggleBtn = h('button', 'disclosure-btn');
       toggleBtn.type = 'button';
       toggleBtn.setAttribute('aria-expanded', String(branchExpanded));
-      toggleBtn.setAttribute(
-        'aria-label',
-        `${branchExpanded ? 'Hide' : 'Show'} ${formatCountWithUnit(descendantTotal, 'reply', 'replies')} to @${node.post.author.handle}`,
-      );
       toggleBtn.setAttribute('data-branch-toggle', node.post.uri);
+      toggleBtn.append(document.createTextNode(toggleLabel), createChevronIcon());
       toggleBtn.addEventListener('click', () => onToggleBranch?.(node.post.uri, !branchExpanded));
       foot.appendChild(toggleBtn);
+    } else if (c.replies > 0) {
+      foot.appendChild(
+        h('span', 'post-stat', formatCountWithUnit(c.replies, 'direct reply', 'direct replies')),
+      );
     }
 
     card.appendChild(foot);
@@ -556,17 +573,11 @@ export function renderReplyTree(
       );
 
       if (hiddenSiblingCount > 0) {
-        const moreBtn = h(
-          'button',
-          'disclosure-btn reply-more-btn',
-          `Show ${formatCount(hiddenSiblingCount)} more ${pluralise(hiddenSiblingCount, 'reply', 'replies')}`,
-        );
+        const moreLabel = `Show ${formatCount(hiddenSiblingCount)} more ${pluralise(hiddenSiblingCount, 'nested reply', 'nested replies')}`;
+        const moreBtn = h('button', 'disclosure-btn reply-more-btn');
         moreBtn.type = 'button';
         moreBtn.setAttribute('aria-expanded', 'false');
-        moreBtn.setAttribute(
-          'aria-label',
-          `Show ${formatCount(hiddenSiblingCount)} more ${pluralise(hiddenSiblingCount, 'reply', 'replies')} to @${node.post.author.handle}`,
-        );
+        moreBtn.append(document.createTextNode(moreLabel), createChevronIcon());
         moreBtn.addEventListener('click', () => onExpandSiblings?.(node.post.uri));
         li.appendChild(moreBtn);
       }
@@ -612,21 +623,29 @@ export function renderQuoteRepliesWell(
 ) {
   well.textContent = '';
 
+  const replies = replyTree?.replies || [];
+  const directCount = replies.length;
+  const totalLoaded = replyTree?.loadedCount || 0;
+  const nestedCount = Math.max(0, totalLoaded - directCount);
+
+  let headerText;
+  if (isLoading) {
+    headerText = `Loading replies to @${quote.post.author.handle}…`;
+  } else if (query) {
+    const matchCount = countMatchingNodes(replies);
+    headerText =
+      matchCount > 0
+        ? `${formatCountWithUnit(matchCount, 'matching reply', 'matching replies')} in this thread`
+        : '0 matching replies';
+  } else {
+    headerText = formatReplyBreakdown(directCount, nestedCount);
+  }
+
   const head = h('div', 'quote-replies-header');
-  const replyTotal = replyTree?.loadedCount || quote.post.counts.replies || 0;
-  head.appendChild(
-    h(
-      'span',
-      '',
-      isLoading
-        ? `Loading replies to @${quote.post.author.handle}…`
-        : `${formatCountWithUnit(replyTotal, 'reply', 'replies')} to @${quote.post.author.handle}`,
-    ),
-  );
-  const topHide = h('button', 'text-action-btn', 'Hide replies');
+  head.appendChild(h('span', '', headerText));
+  const topHide = h('button', 'quiet-action-btn', 'Hide replies');
   topHide.type = 'button';
   topHide.setAttribute('aria-expanded', 'true');
-  topHide.setAttribute('aria-label', `Hide replies to @${quote.post.author.handle}`);
   topHide.addEventListener('click', () => onHideTop?.());
   head.appendChild(topHide);
   well.appendChild(head);
@@ -643,12 +662,11 @@ export function renderQuoteRepliesWell(
     const retryBtn = h('button', 'text-action-btn', 'Retry');
     retryBtn.type = 'button';
     retryBtn.addEventListener('click', () => onRetry?.());
-    actions.append(retryBtn, externalLink(quote.post.url, 'Open on Bluesky'));
+    actions.appendChild(retryBtn);
     well.appendChild(actions);
     return;
   }
 
-  const replies = replyTree?.replies || [];
   if (!replies.length) {
     const p = h(
       'p',
@@ -690,12 +708,11 @@ export function renderQuoteRepliesWell(
   }
 
   const foot = h('div', 'quote-replies-footer');
-  const bottomHide = h('button', 'text-action-btn', 'Hide replies');
+  const bottomHide = h('button', 'quiet-action-btn', 'Hide replies');
   bottomHide.type = 'button';
   bottomHide.setAttribute('aria-expanded', 'true');
-  bottomHide.setAttribute('aria-label', `Hide replies to @${quote.post.author.handle} and return to quote`);
   bottomHide.addEventListener('click', () => onHideBottom?.());
-  foot.append(bottomHide, externalLink(quote.post.url, 'Open quote on Bluesky'));
+  foot.appendChild(bottomHide);
   well.appendChild(foot);
 }
 
@@ -703,6 +720,7 @@ export function createQuoteEntryElement(
   item,
   {
     rank,
+    totalQuotes = rank,
     rootUri,
     rootAuthorDid,
     query = '',
@@ -717,7 +735,7 @@ export function createQuoteEntryElement(
     onExpandSiblings,
   },
 ) {
-  const { quote, matchingReplyTree } = item;
+  const { quote, matchingReplyTree, selfMatches, replyMatchCount, matchingReplyHandles } = item;
   const post = quote.post;
   const wellId = `quote-replies-${rank}`;
 
@@ -727,10 +745,22 @@ export function createQuoteEntryElement(
   li.setAttribute('data-quote-uri', post.uri);
   li.setAttribute('data-post-url', post.url);
 
-  li.appendChild(h('div', 'quote-rank', String(rank)));
+  const rankEl = h('div', 'quote-rank');
+  const rankNum = h('span', '', String(rank));
+  rankNum.setAttribute('aria-hidden', 'true');
+  rankEl.append(rankNum, h('span', 'sr-only', `Quote ${rank} of ${totalQuotes}`));
+  li.appendChild(rankEl);
 
   const main = h('div', 'quote-main');
-  main.appendChild(renderAuthorRow(post, { small: true, query }));
+
+  if (query && !selfMatches && replyMatchCount > 0) {
+    const contextText = formatQuoteMatchContext(replyMatchCount, matchingReplyHandles);
+    if (contextText) {
+      main.appendChild(h('p', 'search-match-context', contextText));
+    }
+  }
+
+  main.appendChild(renderAuthorRow(post, { small: true, query, isRootPost: false }));
 
   const prose = h('p', 'post-prose');
   renderRichText(prose, post.text, post.facets, query);
@@ -747,9 +777,7 @@ export function createQuoteEntryElement(
   const c = post.counts;
   foot.appendChild(h('span', 'post-stat', formatCountWithUnit(c.likes, 'like')));
   if (c.reposts > 0) foot.appendChild(h('span', 'post-stat', formatCountWithUnit(c.reposts, 'repost')));
-  if (c.replies > 0) foot.appendChild(h('span', 'post-stat', formatCountWithUnit(c.replies, 'reply', 'replies')));
   if (c.quotes > 0) foot.appendChild(h('span', 'post-stat', formatCountWithUnit(c.quotes, 'quote')));
-  foot.appendChild(h('span', 'post-stat', `Score ${formatCount(post.score)}`));
 
   let toggleBtn = null;
   if (c.replies > 0) {
@@ -792,17 +820,17 @@ export function createQuoteEntryElement(
 export function updateQuoteToggleButton(btn, post, { isExpanded, isLoading }) {
   if (!btn) return;
   const rc = post.counts.replies;
-  const labelUnit = formatCountWithUnit(rc, 'reply', 'replies');
+  const labelUnit = formatReplyBreakdown(rc, 0);
   btn.disabled = Boolean(isLoading);
   btn.setAttribute('aria-expanded', String(Boolean(isExpanded)));
+  btn.removeAttribute('aria-label');
+  btn.textContent = '';
+
   if (isLoading) {
     btn.textContent = `Loading ${labelUnit}…`;
-    btn.setAttribute('aria-label', `Loading ${labelUnit} to @${post.author.handle}`);
   } else if (isExpanded) {
-    btn.textContent = `Hide ${labelUnit}`;
-    btn.setAttribute('aria-label', `Hide ${labelUnit} to @${post.author.handle}`);
+    btn.append(document.createTextNode(`Hide ${labelUnit}`), createChevronIcon());
   } else {
-    btn.textContent = `Read ${labelUnit}`;
-    btn.setAttribute('aria-label', `Read ${labelUnit} to @${post.author.handle}`);
+    btn.append(document.createTextNode(labelUnit), createChevronIcon());
   }
 }
