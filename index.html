@@ -241,18 +241,20 @@
               <h2 id="quotes-heading" class="section-heading" tabindex="-1">Quote posts</h2>
               <span class="section-count" id="quotes-heading-count"></span>
             </div>
-            <p class="section-subtitle" id="quotes-subtitle">
-              <span id="quotes-subtitle-text">Ranked by engagement, most first</span>
-              <span
-                class="formula-help"
-                id="quotes-formula-help"
-                title="Engagement formula: likes + 2×reposts + 3×replies + 2×quotes"
-                aria-label="Engagement formula: likes + 2×reposts + 3×replies + 2×quotes"
-              >?</span>
-            </p>
+            <div class="section-subtitle" id="quotes-subtitle">
+              <details class="formula-disclosure" id="quotes-formula-help">
+                <summary class="formula-help">
+                  <span class="formula-summary-text">Ranked by engagement, most first</span>
+                  <span class="formula-help-glyph" aria-hidden="true">?</span>
+                  <span class="sr-only"> (show engagement formula)</span>
+                </summary>
+                <p class="formula-note">Engagement = likes + 2×reposts + 3×replies + 2×quotes</p>
+              </details>
+              <span id="quotes-subtitle-text" hidden></span>
+            </div>
           </div>
           <div class="section-actions" id="quotes-section-actions">
-            <button type="button" class="text-action-btn" id="load-all-replies-btn" hidden>Load all replies</button>
+            <button type="button" class="text-action-btn" id="load-all-replies-btn" hidden>Load all quote replies</button>
             <span class="bulk-progress-wrap" id="bulk-progress-wrap" hidden>
               <span class="bulk-progress-text" id="bulk-progress-text" aria-live="polite"></span>
               <button type="button" class="text-action-btn" id="bulk-cancel-btn">Cancel</button>

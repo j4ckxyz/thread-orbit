@@ -436,13 +436,41 @@ export function formatCountWithUnit(count, singular, plural = `${singular}s`) {
   return `${formatCount(n)} ${pluralise(n, singular, plural)}`;
 }
 
-export function formatReplyBreakdown(direct, nested = 0) {
+export function formatReplyBreakdown(direct, nested = 0, { context = 'thread' } = {}) {
   const d = Math.max(0, Number(direct) || 0);
   const n = Math.max(0, Number(nested) || 0);
-  if (d === 0 && n === 0) return '0 direct replies';
-  if (n === 0) return formatCountWithUnit(d, 'direct reply', 'direct replies');
-  if (d === 0) return formatCountWithUnit(n, 'nested reply', 'nested replies');
-  return `${formatCountWithUnit(d + n, 'reply', 'replies')} in this thread (${formatCount(d)} direct, ${formatCount(n)} nested)`;
+  const isQuote = context === 'quote';
+  if (d === 0 && n === 0) return isQuote ? '0 replies to this quote' : '0 direct replies';
+  if (n === 0) {
+    const base = formatCountWithUnit(d, 'direct reply', 'direct replies');
+    return isQuote ? `${base} to this quote` : base;
+  }
+  if (d === 0) {
+    const base = formatCountWithUnit(n, 'nested reply', 'nested replies');
+    return isQuote ? `${base} to this quote` : base;
+  }
+  const scope = isQuote ? 'to this quote' : 'in this thread';
+  return `${formatCountWithUnit(d + n, 'reply', 'replies')} ${scope} (${formatCount(d)} direct, ${formatCount(n)} nested)`;
+}
+
+export function formatQuoteSearchHeader(matchCount, totalCount = 0) {
+  const m = Math.max(0, Number(matchCount) || 0);
+  const t = Math.max(0, Number(totalCount) || 0);
+  const base = formatCountWithUnit(m, 'matching reply', 'matching replies');
+  if (t > 0) {
+    return `${base} of ${formatCount(t)} in this thread`;
+  }
+  return base;
+}
+
+export function formatQuotesSectionCount(available, reported = available, unavailable = 0) {
+  const avail = Math.max(0, Number(available) || 0);
+  const rep = Math.max(avail, Number(reported) || 0);
+  const unavail = Math.max(0, Number(unavailable) || 0);
+  if (unavail > 0 && rep > avail) {
+    return `${formatCount(avail)} available of ${formatCount(rep)}`;
+  }
+  return formatCount(avail);
 }
 
 export function formatDirectSectionCount(direct, nested = 0) {
@@ -487,41 +515,53 @@ export function formatSearchStatus({
   quoteOnlyReplyMatchCount = 0,
   quoteReplyMatches = 0,
   unloadedWithRepliesCount = 0,
+  includeUnloadedNote = true,
 } = {}) {
   const d = Math.max(0, Number(directMatches) || 0);
   const n = Math.max(0, Number(nestedMatches) || 0);
-  const q = Math.max(0, Number(quoteMatches) || 0);
+  const qSelf = Math.max(0, Number(quoteMatches) || 0);
   const qOnly = Math.max(0, Number(quoteMatchedOnlyInReplies) || 0);
+  const qTotal = qSelf + qOnly;
   const qOnlyReplies = Math.max(0, Number(quoteOnlyReplyMatchCount) || 0);
   const qReplies = Math.max(0, Number(quoteReplyMatches) || 0);
   const unloaded = Math.max(0, Number(unloadedWithRepliesCount) || 0);
 
+  const hasNonQuote = d > 0 || n > 0;
   const baseParts = [];
   if (d > 0) baseParts.push(formatCountWithUnit(d, 'direct reply', 'direct replies'));
   if (n > 0) baseParts.push(formatCountWithUnit(n, 'nested reply', 'nested replies'));
-  if (q > 0) baseParts.push(formatCountWithUnit(q, 'quote post', 'quote posts'));
-
-  let replyOnlyClause = '';
-  if (qOnly === 1) {
-    const count = qOnlyReplies || qReplies || 1;
-    replyOnlyClause =
-      count === 1
-        ? '1 quote post matched inside a reply'
-        : `1 quote post matched inside ${formatCountWithUnit(count, 'reply', 'replies')}`;
-  } else if (qOnly > 1) {
-    replyOnlyClause = `${formatCountWithUnit(qOnly, 'quote post', 'quote posts')} matched inside replies`;
-  }
+  if (qTotal > 0) baseParts.push(formatCountWithUnit(qTotal, 'quote post', 'quote posts'));
 
   let sentence = '';
-  if (!baseParts.length && !replyOnlyClause) {
+  if (!baseParts.length) {
     sentence = 'No matching posts.';
-  } else if (!baseParts.length && replyOnlyClause) {
-    sentence = `${replyOnlyClause}.`;
+  } else if (!hasNonQuote && qSelf === 0 && qOnly > 0) {
+    if (qOnly === 1) {
+      const count = qOnlyReplies || qReplies || 1;
+      sentence =
+        count === 1
+          ? '1 quote post matched in a reply.'
+          : `1 quote post matched in ${formatCountWithUnit(count, 'reply', 'replies')}.`;
+    } else {
+      sentence = `${formatCountWithUnit(qOnly, 'quote post', 'quote posts')} matched in replies.`;
+    }
   } else {
-    const isSingular = baseParts.length === 1 && d + n + q === 1;
+    const isSingular = baseParts.length === 1 && d + n + qTotal === 1;
     const verb = isSingular ? 'matches' : 'match';
-    if (replyOnlyClause) {
-      sentence = `${joinWithAnd(baseParts)} ${verb}, and ${replyOnlyClause}.`;
+    if (qOnly > 0) {
+      let includingClause;
+      if (qOnly === 1) {
+        const count = qOnlyReplies || qReplies || 1;
+        const unit = hasNonQuote ? '1 quote post' : '1';
+        includingClause =
+          count === 1
+            ? `including ${unit} matched in a reply`
+            : `including ${unit} matched in ${formatCountWithUnit(count, 'reply', 'replies')}`;
+      } else {
+        const unit = hasNonQuote ? formatCountWithUnit(qOnly, 'quote post', 'quote posts') : formatCount(qOnly);
+        includingClause = `including ${unit} matched in replies`;
+      }
+      sentence = `${joinWithAnd(baseParts)} ${verb}, ${includingClause}.`;
     } else if (qReplies > 0) {
       sentence = `${joinWithAnd(baseParts)} ${verb}, with ${formatCountWithUnit(qReplies, 'matching reply', 'matching replies')} inside quote posts.`;
     } else {
@@ -529,8 +569,8 @@ export function formatSearchStatus({
     }
   }
 
-  if (unloaded > 0) {
-    return `${sentence} Some quote replies are not loaded. Load all replies to search them.`;
+  if (includeUnloadedNote && unloaded > 0) {
+    return `${sentence} Some quote replies are not loaded. Load all quote replies to search them.`;
   }
   return sentence;
 }

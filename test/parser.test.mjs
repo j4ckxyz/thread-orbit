@@ -13,6 +13,8 @@ import {
   formatCountWithUnit,
   formatDirectSectionCount,
   formatQuoteMatchContext,
+  formatQuoteSearchHeader,
+  formatQuotesSectionCount,
   formatReplyBreakdown,
   formatSearchStatus,
   matchesPostSearch,
@@ -415,7 +417,7 @@ test('pluralises engagement metrics and counts accurately', () => {
   assert.equal(formatCountWithUnit(1234, 'quote'), '1,234 quotes');
 });
 
-test('formats reply breakdowns for singular, plural, zero, and nested cases', () => {
+test('formats reply breakdowns for singular, plural, zero, nested, and quote-scoped cases', () => {
   assert.equal(formatReplyBreakdown(0, 0), '0 direct replies');
   assert.equal(formatReplyBreakdown(1, 0), '1 direct reply');
   assert.equal(formatReplyBreakdown(2, 0), '2 direct replies');
@@ -424,6 +426,29 @@ test('formats reply breakdowns for singular, plural, zero, and nested cases', ()
   assert.equal(formatReplyBreakdown(2, 3), '5 replies in this thread (2 direct, 3 nested)');
   assert.equal(formatReplyBreakdown(0, 1), '1 nested reply');
   assert.equal(formatReplyBreakdown(0, 3), '3 nested replies');
+
+  assert.equal(formatReplyBreakdown(0, 0, { context: 'quote' }), '0 replies to this quote');
+  assert.equal(formatReplyBreakdown(1, 0, { context: 'quote' }), '1 direct reply to this quote');
+  assert.equal(formatReplyBreakdown(2, 0, { context: 'quote' }), '2 direct replies to this quote');
+  assert.equal(
+    formatReplyBreakdown(1, 1, { context: 'quote' }),
+    '2 replies to this quote (1 direct, 1 nested)',
+  );
+  assert.equal(
+    formatReplyBreakdown(2, 3, { context: 'quote' }),
+    '5 replies to this quote (2 direct, 3 nested)',
+  );
+  assert.equal(formatReplyBreakdown(0, 1, { context: 'quote' }), '1 nested reply to this quote');
+
+  assert.equal(formatQuoteSearchHeader(1, 5), '1 matching reply of 5 in this thread');
+  assert.equal(formatQuoteSearchHeader(2, 5), '2 matching replies of 5 in this thread');
+  assert.equal(formatQuoteSearchHeader(0, 5), '0 matching replies of 5 in this thread');
+  assert.equal(formatQuoteSearchHeader(1, 1), '1 matching reply of 1 in this thread');
+  assert.equal(formatQuoteSearchHeader(0, 0), '0 matching replies');
+
+  assert.equal(formatQuotesSectionCount(21, 21, 0), '21');
+  assert.equal(formatQuotesSectionCount(27, 28, 1), '27 available of 28');
+  assert.equal(formatQuotesSectionCount(0, 0, 0), '0');
 
   assert.equal(formatDirectSectionCount(0, 0), '0 direct');
   assert.equal(formatDirectSectionCount(1, 0), '1 direct');
@@ -452,7 +477,31 @@ test('formats search status sentences and quote reply match context unambiguousl
       quoteOnlyReplyMatchCount: 1,
       quoteReplyMatches: 1,
     }),
-    '1 quote post matched inside a reply.',
+    '1 quote post matched in a reply.',
+  );
+
+  assert.equal(
+    formatSearchStatus({
+      directMatches: 0,
+      nestedMatches: 0,
+      quoteMatches: 1,
+      quoteMatchedOnlyInReplies: 1,
+      quoteOnlyReplyMatchCount: 1,
+      quoteReplyMatches: 1,
+    }),
+    '2 quote posts match, including 1 matched in a reply.',
+  );
+
+  assert.equal(
+    formatSearchStatus({
+      directMatches: 0,
+      nestedMatches: 0,
+      quoteMatches: 2,
+      quoteMatchedOnlyInReplies: 2,
+      quoteOnlyReplyMatchCount: 3,
+      quoteReplyMatches: 3,
+    }),
+    '4 quote posts match, including 2 matched in replies.',
   );
 
   assert.equal(
@@ -482,7 +531,7 @@ test('formats search status sentences and quote reply match context unambiguousl
       quoteOnlyReplyMatchCount: 1,
       quoteReplyMatches: 1,
     }),
-    '2 nested replies and 1 quote post match, and 1 quote post matched inside a reply.',
+    '2 nested replies and 2 quote posts match, including 1 quote post matched in a reply.',
   );
 
   assert.equal(
@@ -492,7 +541,21 @@ test('formats search status sentences and quote reply match context unambiguousl
       quoteMatches: 0,
       unloadedWithRepliesCount: 4,
     }),
-    'No matching posts. Some quote replies are not loaded. Load all replies to search them.',
+    'No matching posts. Some quote replies are not loaded. Load all quote replies to search them.',
+  );
+
+  assert.equal(
+    formatSearchStatus({
+      directMatches: 0,
+      nestedMatches: 0,
+      quoteMatches: 1,
+      quoteMatchedOnlyInReplies: 1,
+      quoteOnlyReplyMatchCount: 1,
+      quoteReplyMatches: 1,
+      unloadedWithRepliesCount: 3,
+      includeUnloadedNote: false,
+    }),
+    '2 quote posts match, including 1 matched in a reply.',
   );
 
   assert.equal(formatQuoteMatchContext(0, []), '');

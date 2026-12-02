@@ -7,6 +7,7 @@ import {
   formatCount,
   formatCountWithUnit,
   formatQuoteMatchContext,
+  formatQuoteSearchHeader,
   formatReplyBreakdown,
   formatTimestamp,
   parseFacetSegments,
@@ -193,8 +194,12 @@ export function renderEmbed(embed, skipQuotedUri = '') {
   return null;
 }
 
-function renderAvatar(author, small = false) {
-  const cls = small ? 'post-avatar post-avatar-sm' : 'post-avatar';
+function renderAvatar(author, { small = false, compact = false } = {}) {
+  const cls = compact
+    ? 'post-avatar post-avatar-xs'
+    : small
+      ? 'post-avatar post-avatar-sm'
+      : 'post-avatar';
   if (author?.avatar) {
     const img = h('img', cls);
     img.src = author.avatar;
@@ -206,10 +211,13 @@ function renderAvatar(author, small = false) {
   return h('span', `${cls} post-avatar-fallback`, initial);
 }
 
-function renderAuthorRow(post, { small = false, query = '', isRootAuthor = false, isRootPost = false } = {}) {
+function renderAuthorRow(
+  post,
+  { small = false, compact = false, query = '', isRootAuthor = false, isRootPost = false } = {},
+) {
   const row = h('div', 'post-author-row');
   const idWrap = h('div', 'post-author-id');
-  idWrap.appendChild(renderAvatar(post.author, small));
+  idWrap.appendChild(renderAvatar(post.author, { small, compact }));
 
   const names = h('div', 'post-author-names');
   const display = h('span', 'post-display-name');
@@ -247,8 +255,12 @@ function renderAuthorRow(post, { small = false, query = '', isRootAuthor = false
       const t = h('time', '', timeText);
       t.dateTime = post.createdAt;
       a.appendChild(t);
+    } else if (compact) {
+      a.textContent = 'View post';
     }
-    a.appendChild(createExternalIcon(11));
+    if (!compact) {
+      a.appendChild(createExternalIcon(11));
+    }
     right.appendChild(a);
   }
 
@@ -392,17 +404,42 @@ export function renderContentsRail({
   summary,
   railRepliesCount,
   railQuotesCount,
+  railQuotesLink,
   railNotable,
   railNotableList,
   mobileRepliesCount,
   mobileQuotesCount,
+  mobileQuotesLink,
   onJumpQuote,
 }) {
   if (!summary) return;
   railRepliesCount.textContent = formatCount(summary.directReported);
-  railQuotesCount.textContent = formatCount(summary.quoteCount);
   mobileRepliesCount.textContent = `(${formatCount(summary.directReported)})`;
   mobileQuotesCount.textContent = `(${formatCount(summary.quoteCount)})`;
+
+  const hasUnavailable = summary.unavailableQuotes > 0 && summary.quoteReported > summary.quoteCount;
+  if (hasUnavailable) {
+    const availText = `${formatCount(summary.quoteCount)} of ${formatCount(summary.quoteReported)} available`;
+    railQuotesCount.textContent = `${formatCount(summary.quoteCount)} of ${formatCount(summary.quoteReported)}`;
+    if (railQuotesLink) {
+      railQuotesLink.title = availText;
+      railQuotesLink.setAttribute('aria-label', `Quote posts, ${availText}`);
+    }
+    if (mobileQuotesLink) {
+      mobileQuotesLink.title = availText;
+      mobileQuotesLink.setAttribute('aria-label', `Quotes, ${availText}`);
+    }
+  } else {
+    railQuotesCount.textContent = formatCount(summary.quoteCount);
+    if (railQuotesLink) {
+      railQuotesLink.removeAttribute('title');
+      railQuotesLink.removeAttribute('aria-label');
+    }
+    if (mobileQuotesLink) {
+      mobileQuotesLink.removeAttribute('title');
+      mobileQuotesLink.removeAttribute('aria-label');
+    }
+  }
 
   railNotableList.textContent = '';
   const discussed = summary.mostDiscussedQuotes || [];
@@ -495,7 +532,15 @@ export function renderReplyTree(
     }
 
     const isRootAuthor = Boolean(rootAuthorDid && node.post.author.did === rootAuthorDid);
-    card.appendChild(renderAuthorRow(node.post, { small: true, query, isRootAuthor, isRootPost: false }));
+    card.appendChild(
+      renderAuthorRow(node.post, {
+        small: !isNested,
+        compact: isNested,
+        query,
+        isRootAuthor,
+        isRootPost: false,
+      }),
+    );
 
     const prose = h('p', 'post-prose');
     renderRichText(prose, node.post.text, node.post.facets, query);
@@ -511,9 +556,6 @@ export function renderReplyTree(
     const foot = h('div', 'post-foot');
     const c = node.post.counts;
     foot.appendChild(h('span', 'post-stat', formatCountWithUnit(c.likes, 'like')));
-    if (!isNested && c.reposts > 0) {
-      foot.appendChild(h('span', 'post-stat', formatCountWithUnit(c.reposts, 'repost')));
-    }
 
     const children = node.children || [];
     const descendantTotal = countSubtreeNodes(children);
@@ -616,7 +658,6 @@ export function renderQuoteRepliesWell(
     expandedSiblings,
     onToggleBranch,
     onExpandSiblings,
-    onHideTop,
     onHideBottom,
     onRetry,
   },
@@ -633,21 +674,14 @@ export function renderQuoteRepliesWell(
     headerText = `Loading replies to @${quote.post.author.handle}…`;
   } else if (query) {
     const matchCount = countMatchingNodes(replies);
-    headerText =
-      matchCount > 0
-        ? `${formatCountWithUnit(matchCount, 'matching reply', 'matching replies')} in this thread`
-        : '0 matching replies';
+    const totalInThread = quote.replyTree?.loadedCount || totalLoaded;
+    headerText = formatQuoteSearchHeader(matchCount, totalInThread);
   } else {
-    headerText = formatReplyBreakdown(directCount, nestedCount);
+    headerText = formatReplyBreakdown(directCount, nestedCount, { context: 'quote' });
   }
 
   const head = h('div', 'quote-replies-header');
   head.appendChild(h('span', '', headerText));
-  const topHide = h('button', 'quiet-action-btn', 'Hide replies');
-  topHide.type = 'button';
-  topHide.setAttribute('aria-expanded', 'true');
-  topHide.addEventListener('click', () => onHideTop?.());
-  head.appendChild(topHide);
   well.appendChild(head);
 
   if (isLoading) {
@@ -777,7 +811,6 @@ export function createQuoteEntryElement(
   const c = post.counts;
   foot.appendChild(h('span', 'post-stat', formatCountWithUnit(c.likes, 'like')));
   if (c.reposts > 0) foot.appendChild(h('span', 'post-stat', formatCountWithUnit(c.reposts, 'repost')));
-  if (c.quotes > 0) foot.appendChild(h('span', 'post-stat', formatCountWithUnit(c.quotes, 'quote')));
 
   let toggleBtn = null;
   if (c.replies > 0) {
@@ -806,7 +839,6 @@ export function createQuoteEntryElement(
       expandedSiblings,
       onToggleBranch,
       onExpandSiblings,
-      onHideTop: () => onToggleQuoteReplies?.(quote, { forceCollapse: true, scrollBack: false }),
       onHideBottom: () => onToggleQuoteReplies?.(quote, { forceCollapse: true, scrollBack: true }),
       onRetry: () => onRetryQuoteReplies?.(quote),
     });

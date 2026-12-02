@@ -19,6 +19,7 @@ import {
   formatCount,
   formatCountWithUnit,
   formatDirectSectionCount,
+  formatQuotesSectionCount,
   formatSearchStatus,
   normaliseSearchQuery,
   parseBlueskyPostInput,
@@ -98,6 +99,7 @@ class ThreadlineApp {
     this.mobileJumpStrip = document.getElementById('mobile-jump-strip');
     this.mobileRepliesCount = document.getElementById('mobile-replies-count');
     this.mobileQuotesCount = document.getElementById('mobile-quotes-count');
+    this.mobileQuotesLink = document.querySelector('.mobile-jump-link[data-jump-target="section-quotes"]');
     this.mobileJumpLinks = Array.from(document.querySelectorAll('.mobile-jump-link'));
 
     this.statusRegion = document.getElementById('status-region');
@@ -112,6 +114,7 @@ class ThreadlineApp {
     this.railLinks = Array.from(document.querySelectorAll('[data-section-link]'));
     this.railRepliesCount = document.getElementById('rail-replies-count');
     this.railQuotesCount = document.getElementById('rail-quotes-count');
+    this.railQuotesLink = document.querySelector('[data-section-link="section-quotes"]');
     this.railNotable = document.getElementById('rail-notable');
     this.railNotableList = document.getElementById('rail-notable-list');
 
@@ -517,10 +520,12 @@ class ThreadlineApp {
       summary,
       railRepliesCount: this.railRepliesCount,
       railQuotesCount: this.railQuotesCount,
+      railQuotesLink: this.railQuotesLink,
       railNotable: this.railNotable,
       railNotableList: this.railNotableList,
       mobileRepliesCount: this.mobileRepliesCount,
       mobileQuotesCount: this.mobileQuotesCount,
+      mobileQuotesLink: this.mobileQuotesLink,
       onJumpQuote: (uri) => this._jumpToQuote(uri),
     });
 
@@ -569,9 +574,11 @@ class ThreadlineApp {
 
   _renderToolbarStatus({ q, filteredReplies, filteredQuotes, summary }) {
     const unloaded = summary.unloadedQuotesWithReplies;
+    this.toolbarStatus.textContent = '';
 
+    let leadText = '';
     if (q) {
-      this.toolbarStatus.textContent = formatSearchStatus({
+      leadText = formatSearchStatus({
         directMatches: filteredReplies.directMatchCount,
         nestedMatches: filteredReplies.nestedMatchCount,
         quoteMatches: filteredQuotes.quoteMatches,
@@ -579,21 +586,32 @@ class ThreadlineApp {
         quoteOnlyReplyMatchCount: filteredQuotes.quoteOnlyReplyMatchCount,
         quoteReplyMatches: filteredQuotes.quoteReplyMatches,
         unloadedWithRepliesCount: unloaded,
+        includeUnloadedNote: false,
       });
-      return;
+    } else if (this.filter !== 'all') {
+      leadText = `Showing ${formatCountWithUnit(filteredReplies.nodes.length, 'direct reply', 'direct replies')} and ${formatCountWithUnit(filteredQuotes.items.length, 'quote post', 'quote posts')}.`;
     }
 
-    const parts = [];
-    if (this.filter !== 'all') {
-      parts.push(
-        `Showing ${formatCountWithUnit(filteredReplies.nodes.length, 'direct reply', 'direct replies')} and ${formatCountWithUnit(filteredQuotes.items.length, 'quote post', 'quote posts')}.`,
-      );
+    if (leadText) {
+      this.toolbarStatus.appendChild(document.createTextNode(leadText));
     }
+
     if (unloaded > 0) {
-      parts.push('Some quote replies are not loaded. Load all replies to search them.');
+      if (leadText) {
+        this.toolbarStatus.appendChild(document.createTextNode(' '));
+      }
+      if (this.isBulkLoading) {
+        this.toolbarStatus.appendChild(document.createTextNode('Loading quote replies to include them in search…'));
+      } else {
+        this.toolbarStatus.appendChild(document.createTextNode('Some quote replies are not loaded. '));
+        const btn = h('button', 'inline-action-btn', 'Load all quote replies');
+        btn.type = 'button';
+        btn.setAttribute('data-inline-load-quote-replies', 'true');
+        btn.addEventListener('click', () => this._startBulkLoadQuoteReplies());
+        this.toolbarStatus.appendChild(btn);
+        this.toolbarStatus.appendChild(document.createTextNode(' to search them.'));
+      }
     }
-
-    this.toolbarStatus.textContent = parts.join(' ');
   }
 
   _renderDirectRepliesSection(filteredReplies, summary, rootAuthorDid, q) {
@@ -602,7 +620,7 @@ class ThreadlineApp {
     const nestedLoaded = summary.nestedLoaded;
 
     if (q || this.filter !== 'all') {
-      this.repliesHeadingCount.textContent = `${formatCount(nodes.length)} of ${formatCount(totalDirect)} direct`;
+      this.repliesHeadingCount.textContent = `${formatCount(nodes.length)} matching of ${formatCount(totalDirect)} direct`;
     } else {
       this.repliesHeadingCount.textContent = formatDirectSectionCount(totalDirect, nestedLoaded);
     }
@@ -687,6 +705,7 @@ class ThreadlineApp {
 
   _syncQuotesSubtitle() {
     if (!this.quotesSubtitleText) return;
+    const isEngaged = this.sort === 'engaged';
     const labels = {
       engaged: 'Ranked by engagement, most first',
       replied: 'Ranked by direct replies, most first',
@@ -694,8 +713,12 @@ class ThreadlineApp {
       newest: 'Ordered newest first',
     };
     this.quotesSubtitleText.textContent = labels[this.sort] || labels.engaged;
+    this.quotesSubtitleText.hidden = isEngaged;
     if (this.quotesFormulaHelp) {
-      this.quotesFormulaHelp.hidden = this.sort !== 'engaged';
+      this.quotesFormulaHelp.hidden = !isEngaged;
+      if (!isEngaged) {
+        this.quotesFormulaHelp.open = false;
+      }
     }
   }
 
@@ -715,9 +738,13 @@ class ThreadlineApp {
     }
 
     if (q || this.filter !== 'all') {
-      this.quotesHeadingCount.textContent = `${formatCount(items.length)} of ${formatCount(totalQuotes)}`;
+      this.quotesHeadingCount.textContent = `${formatCount(items.length)} matching of ${formatCount(totalQuotes)}`;
     } else {
-      this.quotesHeadingCount.textContent = formatCount(totalQuotes);
+      this.quotesHeadingCount.textContent = formatQuotesSectionCount(
+        summary.quoteCount,
+        summary.quoteReported,
+        summary.unavailableQuotes,
+      );
     }
 
     const noticeParts = [];
@@ -831,10 +858,10 @@ class ThreadlineApp {
 
     if (summary.unloadedQuotesWithReplies > 0) {
       this.loadAllRepliesBtn.hidden = false;
-      this.loadAllRepliesBtn.textContent = 'Load all replies';
+      this.loadAllRepliesBtn.textContent = 'Load all quote replies';
       this.loadAllRepliesBtn.setAttribute(
         'aria-label',
-        `Load all replies across ${formatCountWithUnit(summary.unloadedQuotesWithReplies, 'quote post', 'quote posts')}`,
+        `Load all quote replies across ${formatCountWithUnit(summary.unloadedQuotesWithReplies, 'quote post', 'quote posts')}`,
       );
       this.allRepliesLoadedNote.hidden = true;
     } else {
@@ -953,7 +980,6 @@ class ThreadlineApp {
           this.expandedSiblings.add(branchUri);
           this._refreshSingleQuoteWell(quote);
         },
-        onHideTop: () => this._toggleQuoteReplies(quote, { forceCollapse: true, scrollBack: false }),
         onHideBottom: () => this._toggleQuoteReplies(quote, { forceCollapse: true, scrollBack: true }),
         onRetry: () => this._retryQuoteReplies(quote),
       });
@@ -992,9 +1018,8 @@ class ThreadlineApp {
     const ctrl = new AbortController();
     this.bulkAbortCtrl = ctrl;
 
-    const summary = computeThreadSummary(this.threadState);
-    this._syncBulkQuotesControls(summary);
-    this.bulkProgressText.textContent = `Loading 0 of ${formatCount(pending.length)}…`;
+    this._refreshSummaryAndControls();
+    this.bulkProgressText.textContent = `Loading quote replies 0 of ${formatCount(pending.length)}…`;
 
     try {
       const result = await loadAllQuoteReplies(this.threadState.quotes, {
@@ -1002,7 +1027,7 @@ class ThreadlineApp {
         signal: ctrl.signal,
         onProgress: ({ done, total }) => {
           if (ctrl.signal.aborted) return;
-          this.bulkProgressText.textContent = `Loading ${formatCount(done)} of ${formatCount(total)}…`;
+          this.bulkProgressText.textContent = `Loading quote replies ${formatCount(done)} of ${formatCount(total)}…`;
         },
         onItemLoaded: (quote) => {
           if (ctrl.signal.aborted) return;
@@ -1154,6 +1179,12 @@ class ThreadlineApp {
       if (!this.shortcutsPopover.hidden) {
         e.preventDefault();
         this._closeShortcutsPopover(true);
+        return;
+      }
+      if (this.quotesFormulaHelp?.open) {
+        e.preventDefault();
+        this.quotesFormulaHelp.open = false;
+        this.quotesFormulaHelp.querySelector('summary')?.focus();
         return;
       }
       if (document.activeElement === this.searchInput) {

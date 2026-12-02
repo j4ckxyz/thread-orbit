@@ -235,17 +235,48 @@ async function run() {
     const divyExpandRequests = [...net1.requests];
     const scrollAfterExpand = await page1.evaluate(() => window.scrollY);
     const divyAudit = await page1.evaluate(() => {
+      const st = window.__threadline.getState();
+      const divyState = st.thread.quotes.find((q) => q.post.author.handle === 'divy.zone');
+      const divyDirectReported = divyState?.post?.counts?.replies || 0;
+      const divyDirectLoaded = divyState?.replyTree?.replies?.length || 0;
+      const divyTotalLoaded = divyState?.replyTree?.loadedCount || 0;
+      const divyNestedLoaded = Math.max(0, divyTotalLoaded - divyDirectLoaded);
       const entries = Array.from(document.querySelectorAll('#quotes-list .quote-entry'));
       const divy = entries.find((e) => e.querySelector('.post-handle')?.textContent?.trim() === '@divy.zone');
       if (!divy) return null;
       const well = divy.querySelector('.quote-replies-well');
       const header = well?.querySelector('.quote-replies-header > span')?.textContent?.trim() || '';
+      const headerButtons = well ? well.querySelectorAll('.quote-replies-header button').length : 0;
+      const footerHideButtons = well
+        ? Array.from(well.querySelectorAll('.quote-replies-footer button')).filter(
+            (b) => (b.textContent || '').trim() === 'Hide replies',
+          ).length
+        : 0;
       const toggleExpanded = divy.querySelector('[data-quote-toggle]')?.textContent?.trim() || '';
       const firstNestedToggle = well?.querySelector('[data-branch-toggle]')?.textContent?.trim() || '';
       const wellText = well?.textContent || '';
       const pageBodyText = document.body.textContent || '';
       const nonRootOpenOnBsky = Array.from(document.querySelectorAll('#replies-list a, #quotes-list a'))
         .filter((a) => (a.textContent || '').includes('Open on Bluesky')).length;
+      const quoteStatsInEntries = Array.from(document.querySelectorAll('#quotes-list .quote-main > .post-foot .post-stat'))
+        .filter((el) => /\bquotes?\b/i.test(el.textContent || '')).length;
+      const quoteStatsInReplies = Array.from(document.querySelectorAll('.reply-node .post-foot .post-stat, .reply-card .post-foot .post-stat'))
+        .filter((el) => /\b(quotes?|reposts?)\b/i.test(el.textContent || '')).length;
+      const nestedNode = well?.querySelector('.reply-node');
+      const nestedByline = nestedNode
+        ? {
+            avatarW: Math.round(nestedNode.querySelector('.post-avatar')?.getBoundingClientRect().width || 0),
+            namePx: parseFloat(window.getComputedStyle(nestedNode.querySelector('.post-display-name')).fontSize),
+            handlePx: parseFloat(window.getComputedStyle(nestedNode.querySelector('.post-handle')).fontSize),
+            timePx: parseFloat(window.getComputedStyle(nestedNode.querySelector('.post-time-link')).fontSize),
+            bodyPx: parseFloat(window.getComputedStyle(nestedNode.querySelector('.post-prose')).fontSize),
+            timeLinkSvgCount: nestedNode.querySelectorAll('.post-time-link svg').length,
+          }
+        : null;
+      const inlineLoadBtnText =
+        document.querySelector('#toolbar-status [data-inline-load-quote-replies]')?.textContent?.trim() || '';
+      const bulkBtnText = document.getElementById('load-all-replies-btn')?.textContent?.trim() || '';
+      const bulkBtnAria = document.getElementById('load-all-replies-btn')?.getAttribute('aria-label') || '';
       const ariaMismatches = Array.from(document.querySelectorAll('[aria-expanded]'))
         .filter((el) => !el.id.startsWith('shortcuts-btn'))
         .map((el) => ({
@@ -254,10 +285,22 @@ async function run() {
         }))
         .filter((item) => item.ariaLabel && item.ariaLabel !== item.text);
       return {
+        divyDirectReported,
+        divyDirectLoaded,
+        divyNestedLoaded,
+        divyTotalLoaded,
         replyItems: well ? well.querySelectorAll('.reply-item').length : 0,
         header,
+        headerButtons,
+        footerHideButtons,
         toggleExpanded,
         firstNestedToggle,
+        quoteStatsInEntries,
+        quoteStatsInReplies,
+        nestedByline,
+        inlineLoadBtnText,
+        bulkBtnText,
+        bulkBtnAria,
         hasScoreAnywhere: /\bScore\s+\d/i.test(pageBodyText),
         hasUniqueAuthors: /unique authors/i.test(pageBodyText),
         nonRootOpenOnBsky,
@@ -296,7 +339,7 @@ async function run() {
     await page1.waitForTimeout(150);
     const divyReexpandRequests = [...net1.requests];
 
-    // Test "Load all replies" on Example 1
+    // Test "Load all quote replies" on Example 1
     const loadAllBtn = page1.locator('#load-all-replies-btn');
     await loadAllBtn.scrollIntoViewIfNeeded();
     await page1.evaluate(() => window.scrollBy(0, -140));
@@ -307,7 +350,7 @@ async function run() {
       const txt = document.getElementById('bulk-progress-text')?.textContent || '';
       return txt;
     });
-    if (progressObserved.includes('Loading')) sawProgress = true;
+    if (progressObserved.includes('Loading quote replies')) sawProgress = true;
 
     await page1.waitForFunction(() => {
       const note = document.getElementById('all-replies-loaded-note');
@@ -316,12 +359,24 @@ async function run() {
 
     const allLoadedNoteText = await page1.locator('#all-replies-loaded-note').textContent();
 
-    // Search "Looking" on Example 1 to verify search status sentence and "Matched in a reply by ..." context
+    // Verify search panel on @divy.zone shows "1 matching reply of 5 in this thread"
+    await page1.fill('#search-input', 'freestanding');
+    await page1.waitForTimeout(250);
+    const divySearchPanelHeader = await page1.evaluate(() => {
+      const entries = Array.from(document.querySelectorAll('#quotes-list .quote-entry'));
+      const divy = entries.find((e) => e.querySelector('.post-handle')?.textContent?.trim() === '@divy.zone');
+      return divy?.querySelector('.quote-replies-header > span')?.textContent?.trim() || '';
+    });
+
+    // Search "Looking" on Example 1 to verify search status sentence, section header, and "Matched in a reply by ..." context
     const searchProbe = { word: 'Looking' };
     await page1.fill('#search-input', searchProbe.word);
     await page1.waitForTimeout(350);
     const searchReplyResult = await page1.evaluate(() => ({
-      status: document.getElementById('toolbar-status')?.textContent || '',
+      status: document.getElementById('toolbar-status')?.textContent?.trim() || '',
+      quotesHeadingCount: document.getElementById('quotes-heading-count')?.textContent?.trim() || '',
+      wellHeaders: Array.from(document.querySelectorAll('.quote-replies-header > span')).map((el) => el.textContent.trim()),
+      wellHeaderButtons: document.querySelectorAll('.quote-replies-header button').length,
       matchContexts: Array.from(document.querySelectorAll('.search-match-context')).map((el) => el.textContent.trim()),
       markCount: document.querySelectorAll('mark').length,
       wellMarkCount: document.querySelectorAll('.quote-replies-well mark').length,
@@ -387,6 +442,23 @@ async function run() {
     const searchFocused = await page1.evaluate(() => document.activeElement?.id === 'search-input');
     await page1.keyboard.press('Escape');
 
+    // Keyboard check for engagement formula disclosure (<details>)
+    await page1.focus('#quotes-formula-help > summary');
+    const formulaFocused = await page1.evaluate(
+      () => document.activeElement === document.querySelector('#quotes-formula-help > summary'),
+    );
+    await page1.keyboard.press('Enter');
+    await page1.waitForTimeout(60);
+    const formulaOpenedByKey = await page1.evaluate(() => ({
+      open: Boolean(document.getElementById('quotes-formula-help')?.open),
+      text: document.querySelector('#quotes-formula-help .formula-note')?.textContent?.trim() || '',
+    }));
+    await page1.keyboard.press('Escape');
+    await page1.waitForTimeout(60);
+    const formulaClosedByEsc = await page1.evaluate(
+      () => !document.getElementById('quotes-formula-help')?.open,
+    );
+
     report.example1 = {
       ...ex1State,
       initialThreadRequests: initialThreadReqs.length,
@@ -398,8 +470,10 @@ async function run() {
       divyScrollDelta: Math.abs(scrollAfterExpand - scrollBeforeExpand),
       divyReexpandRequestCount: divyReexpandRequests.length,
       sawProgress,
+      progressObserved,
       allLoadedNoteText,
       bulkWrapVisibleAfterDone,
+      divySearchPanelHeader,
       searchProbe,
       searchReplyResult,
       searchFilteredStatus,
@@ -408,7 +482,15 @@ async function run() {
       cacheHitPerf,
     };
 
-    report.keyboard = { popoverOpened, popoverClosed, kbFocusedItem, searchFocused };
+    report.keyboard = {
+      popoverOpened,
+      popoverClosed,
+      kbFocusedItem,
+      searchFocused,
+      formulaFocused,
+      formulaOpenedByKey,
+      formulaClosedByEsc,
+    };
     report.errors.console.push(...net1.consoleErrors);
     report.errors.page.push(...net1.pageErrors);
     report.errors.failedRequests.push(...net1.failed);
@@ -433,10 +515,14 @@ async function run() {
       const topReplies = document.querySelectorAll('#replies-list > .reply-list > .reply-item').length;
       const topQuotes = document.querySelectorAll('#quotes-list > .quote-entry').length;
       const repliesHeadingCount = document.getElementById('replies-heading-count')?.textContent?.trim() || '';
+      const quotesHeadingCount = document.getElementById('quotes-heading-count')?.textContent?.trim() || '';
+      const railQuotesCount = document.getElementById('rail-quotes-count')?.textContent?.trim() || '';
       const overflow = document.documentElement.scrollWidth > window.innerWidth;
       return {
         perf: st.perf,
         repliesHeadingCount,
+        quotesHeadingCount,
+        railQuotesCount,
         totalDirectLoaded: st.thread.replyTree.replies.length,
         totalNestedLoaded: st.thread.replyTree.loadedCount - st.thread.replyTree.replies.length,
         totalQuotes: st.thread.quotes.length,
@@ -538,7 +624,7 @@ async function run() {
       // Check all visible interactive controls >= 44px height (and >= 44px width for buttons/links except inline prose links)
       const controls = Array.from(
         document.querySelectorAll(
-          'button, select, input, .mobile-jump-link',
+          'button, select, input, summary, .mobile-jump-link, .reply-node .post-time-link',
         ),
       ).filter((el) => {
         const cs = window.getComputedStyle(el);
@@ -561,6 +647,24 @@ async function run() {
         })
         .filter((c) => c.h < 44 || c.w < 44);
 
+      const mobileQuotesLink = document.querySelector('.mobile-jump-link[data-jump-target="section-quotes"]');
+      const mobileQuotesTitle = mobileQuotesLink?.getAttribute('title') || '';
+      const mobileQuotesAria = mobileQuotesLink?.getAttribute('aria-label') || '';
+
+      const nestedNode = document.querySelector('.reply-node');
+      const mobileNestedByline = nestedNode
+        ? {
+            avatarW: Math.round(nestedNode.querySelector('.post-avatar')?.getBoundingClientRect().width || 0),
+            namePx: parseFloat(window.getComputedStyle(nestedNode.querySelector('.post-display-name')).fontSize),
+            handlePx: parseFloat(window.getComputedStyle(nestedNode.querySelector('.post-handle')).fontSize),
+            bodyPx: parseFloat(window.getComputedStyle(nestedNode.querySelector('.post-prose')).fontSize),
+            timeLinkRect: (() => {
+              const r = nestedNode.querySelector('.post-time-link')?.getBoundingClientRect();
+              return r ? { w: Math.round(r.width), h: Math.round(r.height) } : null;
+            })(),
+          }
+        : null;
+
       const deepReplies = Array.from(document.querySelectorAll('.reply-item[data-depth]'))
         .filter((el) => Number(el.getAttribute('data-depth')) >= 4)
         .map((el) => ({
@@ -573,6 +677,9 @@ async function run() {
         overflow,
         scrollWidth,
         innerWidth,
+        mobileQuotesTitle,
+        mobileQuotesAria,
+        mobileNestedByline,
         totalControlsChecked: controls.length,
         undersized,
         deepReplyCount: deepReplies.length,
@@ -592,6 +699,19 @@ async function run() {
       return hr.top >= sr.bottom - 2 && hr.top < 120;
     }, null, { timeout: 5_000 });
     await pageMob.waitForTimeout(200);
+
+    // Test tapping formula disclosure on mobile
+    const formulaSummary = pageMob.locator('#quotes-formula-help > summary');
+    const formulaBoxBefore = await formulaSummary.boundingBox();
+    await formulaSummary.tap();
+    await pageMob.waitForTimeout(100);
+    const mobileFormulaOpen = await pageMob.evaluate(() => ({
+      open: Boolean(document.getElementById('quotes-formula-help')?.open),
+      noteText: document.querySelector('#quotes-formula-help .formula-note')?.textContent?.trim() || '',
+      overflow: document.documentElement.scrollWidth > window.innerWidth,
+    }));
+    await formulaSummary.tap();
+    await pageMob.waitForTimeout(100);
 
     const mobileQuotesLanding = await pageMob.evaluate(() => {
       const strip = document.getElementById('mobile-jump-strip').getBoundingClientRect();
@@ -616,6 +736,10 @@ async function run() {
 
     report.mobile = {
       ...mobileAudit,
+      formulaBoxBefore: formulaBoxBefore
+        ? { w: Math.round(formulaBoxBefore.width), h: Math.round(formulaBoxBefore.height) }
+        : null,
+      mobileFormulaOpen,
       mobileQuotesLanding,
     };
 
@@ -634,9 +758,33 @@ async function run() {
   if (report.errors.console.length) failures.push(`Console errors: ${report.errors.console.join('; ')}`);
   if (report.errors.page.length) failures.push(`Page errors: ${report.errors.page.join('; ')}`);
   if (report.errors.failedRequests.length) failures.push(`Failed requests: ${JSON.stringify(report.errors.failedRequests)}`);
+  const expectedDivyCollapsed = `${report.example1.divyAudit?.divyDirectReported} ${report.example1.divyAudit?.divyDirectReported === 1 ? 'direct reply' : 'direct replies'}`;
+  const expectedDivyHeader = `${report.example1.divyAudit?.divyTotalLoaded} replies to this quote (${report.example1.divyAudit?.divyDirectLoaded} direct, ${report.example1.divyAudit?.divyNestedLoaded} nested)`;
+  const expectedDivySearchHeader = `1 matching reply of ${report.example1.divyAudit?.divyTotalLoaded} in this thread`;
   if (report.example1.initialThreadRequests !== 1) failures.push(`Ex1 initial getPostThread count: ${report.example1.initialThreadRequests}`);
-  if (report.example1.divyCollapsedLabel !== '2 direct replies') failures.push(`Ex1 divy collapsed label: ${report.example1.divyCollapsedLabel}`);
-  if (report.example1.divyAudit?.header !== '5 replies in this thread (2 direct, 3 nested)') failures.push(`Ex1 divy well header: ${report.example1.divyAudit?.header}`);
+  if (report.example1.divyCollapsedLabel !== expectedDivyCollapsed) failures.push(`Ex1 divy collapsed label: ${report.example1.divyCollapsedLabel} (expected ${expectedDivyCollapsed})`);
+  if (report.example1.divyAudit?.header !== expectedDivyHeader) failures.push(`Ex1 divy well header: ${report.example1.divyAudit?.header} (expected ${expectedDivyHeader})`);
+  if (report.example1.divyAudit?.headerButtons !== 0) failures.push(`Ex1 divy well header still has buttons: ${report.example1.divyAudit?.headerButtons}`);
+  if (report.example1.divyAudit?.footerHideButtons !== 1) failures.push(`Ex1 divy well footer hide button count: ${report.example1.divyAudit?.footerHideButtons}`);
+  if (report.example1.divyAudit?.quoteStatsInEntries !== 0) failures.push(`Quote stats found in quote entries: ${report.example1.divyAudit?.quoteStatsInEntries}`);
+  if (report.example1.divyAudit?.quoteStatsInReplies !== 0) failures.push(`Quote/repost stats found in replies: ${report.example1.divyAudit?.quoteStatsInReplies}`);
+  if (report.example1.divyAudit?.nestedByline?.avatarW !== 24) failures.push(`Nested avatar width=${report.example1.divyAudit?.nestedByline?.avatarW}`);
+  if (report.example1.divyAudit?.nestedByline?.namePx !== 13) failures.push(`Nested name fontSize=${report.example1.divyAudit?.nestedByline?.namePx}`);
+  if (report.example1.divyAudit?.nestedByline?.handlePx !== 12) failures.push(`Nested handle fontSize=${report.example1.divyAudit?.nestedByline?.handlePx}`);
+  if (report.example1.divyAudit?.nestedByline?.timePx !== 12) failures.push(`Nested time fontSize=${report.example1.divyAudit?.nestedByline?.timePx}`);
+  if (report.example1.divyAudit?.nestedByline?.bodyPx !== 15.5) failures.push(`Nested body fontSize=${report.example1.divyAudit?.nestedByline?.bodyPx}`);
+  if (report.example1.divyAudit?.nestedByline?.timeLinkSvgCount !== 0) failures.push(`Nested time link still has SVG icon`);
+  if (report.example1.divyAudit?.inlineLoadBtnText !== 'Load all quote replies') failures.push(`Inline load button text: ${report.example1.divyAudit?.inlineLoadBtnText}`);
+  if (report.example1.divyAudit?.bulkBtnText !== 'Load all quote replies') failures.push(`Bulk load button text: ${report.example1.divyAudit?.bulkBtnText}`);
+  if (!report.example1.divyAudit?.bulkBtnAria?.startsWith('Load all quote replies')) failures.push(`Bulk load button aria-label: ${report.example1.divyAudit?.bulkBtnAria}`);
+  if (!report.example1.sawProgress) failures.push(`Bulk load progress did not start with "Loading quote replies": ${report.example1.progressObserved}`);
+  if (report.example1.divySearchPanelHeader !== expectedDivySearchHeader) failures.push(`Ex1 divy search panel header: ${report.example1.divySearchPanelHeader} (expected ${expectedDivySearchHeader})`);
+  if (!report.keyboard.formulaFocused || !report.keyboard.formulaOpenedByKey?.open || !report.keyboard.formulaClosedByEsc) {
+    failures.push(`Desktop keyboard formula disclosure failed: ${JSON.stringify(report.keyboard)}`);
+  }
+  if (report.example1.searchReplyResult?.status !== '2 quote posts match, including 1 matched in a reply.') failures.push(`Ex1 Looking status: ${report.example1.searchReplyResult?.status}`);
+  if (report.example1.searchReplyResult?.quotesHeadingCount !== '2 matching of 21') failures.push(`Ex1 Looking quotes header: ${report.example1.searchReplyResult?.quotesHeadingCount}`);
+  if (report.example1.searchReplyResult?.wellHeaderButtons !== 0) failures.push(`Search well header still has buttons`);
   if (report.example1.divyNestedCollapsedLabel !== '3 nested replies') failures.push(`Ex1 divy nested collapsed label: ${report.example1.divyNestedCollapsedLabel}`);
   if (report.example1.divyAudit?.hasScoreAnywhere) failures.push('Score text found in DOM');
   if (report.example1.divyAudit?.hasUniqueAuthors) failures.push('unique authors found in DOM');
@@ -652,11 +800,22 @@ async function run() {
   if (report.example1.bulkWrapVisibleAfterDone) failures.push('Ex1 bulk progress wrap stayed visible after completion');
   if (report.example2.initialThreadRequests !== 1) failures.push(`Ex2 initial getPostThread count: ${report.example2.initialThreadRequests}`);
   if (report.example2.repliesHeadingCount !== '81 direct, 92 nested') failures.push(`Ex2 repliesHeadingCount=${report.example2.repliesHeadingCount}`);
+  if (report.example2.quotesHeadingCount !== '27 available of 28') failures.push(`Ex2 quotesHeadingCount=${report.example2.quotesHeadingCount}`);
+  if (report.example2.railQuotesCount !== '27 of 28') failures.push(`Ex2 railQuotesCount=${report.example2.railQuotesCount}`);
   if (report.example2.firstPaintReplies !== 20) failures.push(`Ex2 firstPaintReplies=${report.example2.firstPaintReplies}`);
   if (report.example2.firstPaintQuotes !== 25) failures.push(`Ex2 firstPaintQuotes=${report.example2.firstPaintQuotes}`);
   if (report.example2.afterShowAllReplies.beyond20Expanded !== 0) failures.push('Ex2 replies beyond 20 had expanded children');
   if (report.mobile.overflow) failures.push(`Mobile overflow: ${report.mobile.scrollWidth} > ${report.mobile.innerWidth}`);
+  if (report.mobile.mobileQuotesTitle !== '27 of 28 available') failures.push(`Mobile Quotes tab title=${report.mobile.mobileQuotesTitle}`);
   if (report.mobile.undersized.length) failures.push(`Mobile undersized controls: ${JSON.stringify(report.mobile.undersized)}`);
+  if (!report.mobile.mobileFormulaOpen?.open) failures.push('Mobile formula disclosure did not open on tap');
+  if (report.mobile.mobileFormulaOpen?.noteText !== 'Engagement = likes + 2×reposts + 3×replies + 2×quotes') {
+    failures.push(`Mobile formula note text=${report.mobile.mobileFormulaOpen?.noteText}`);
+  }
+  if (report.mobile.mobileFormulaOpen?.overflow) failures.push('Mobile horizontal overflow when formula open');
+  if (!report.mobile.formulaBoxBefore || report.mobile.formulaBoxBefore.h < 44 || report.mobile.formulaBoxBefore.w < 44) {
+    failures.push(`Mobile formula summary too small: ${JSON.stringify(report.mobile.formulaBoxBefore)}`);
+  }
   if (report.mobile.mobileQuotesLanding.headerTop < report.mobile.mobileQuotesLanding.stripBottom) {
     failures.push(`Mobile Quotes header obscured by jump strip: headerTop=${report.mobile.mobileQuotesLanding.headerTop} < stripBottom=${report.mobile.mobileQuotesLanding.stripBottom}`);
   }

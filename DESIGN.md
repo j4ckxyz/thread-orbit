@@ -6,7 +6,8 @@ Threadline is designed as an authored reading dossier rather than a social feed 
 
 - **Post prose:** `Literata` (variable optical size, weights 400 to 600, italic, latin subset, `display=swap`), chosen for sustained screen reading.
   - Original post: `18.5px` (`18px` on mobile), line-height `1.62`, measure capped at `66ch`.
-  - Direct replies, nested replies, and quote posts: `16px`, line-height `1.58`, measure capped at `66ch`.
+  - Direct replies and quote posts: `16px`, line-height `1.58`, measure capped at `66ch`.
+  - Nested replies: `15.5px`, line-height `1.56`, with a compact byline (`24px` avatar, `13px` display name, `12px` handle and timestamp link).
 - **Interface and metadata:** `IBM Plex Sans` (weights 400, 500, 600, latin subset, `display=swap`) with `font-variant-numeric: tabular-nums lining-nums` for counts, timestamps, and quote ranks. All metadata sits at `12px` or larger in `--ink-secondary` (`7.62:1` on light page, `8.38:1` on dark page).
 - **Avoided patterns:** no Inter, no all-caps eyebrows, no decorative monospace, and no middle-dot metadata chains.
 

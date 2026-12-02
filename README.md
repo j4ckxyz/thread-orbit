@@ -26,7 +26,7 @@ http://127.0.0.1:4173/?url=https%3A%2F%2Fbsky.app%2Fprofile%2Fatmospheregroups.o
 
 ### Inline quote replies and bulk loading
 
-Quote posts render in full without clamping. Quotes with replies show a quiet `N direct replies` disclosure at the end of the stats line that fetches that quote's reply thread lazily, caches it per URI in memory and `localStorage`, and renders the nested conversation inline in a tinted well with a consistent direct/nested reply breakdown and top and bottom `Hide replies` controls. To read every quote discussion at once, use the opt-in **Load all replies** button in the Quote posts header (concurrency 4, live progress counter, and a Cancel control).
+Quote posts render in full without clamping. Quotes with replies show a quiet `N direct replies` disclosure at the end of the stats line that fetches that quote's reply thread lazily, caches it per URI in memory and `localStorage`, and renders the nested conversation inline in a tinted well with a scoped `N replies to this quote (D direct, N nested)` header, compact nested bylines, and a bottom `Hide replies` control that returns focus to the parent quote. To read every quote discussion at once, use the opt-in **Load all quote replies** button in the Quote posts header or the inline action in the toolbar note (concurrency 4, live progress counter, and a Cancel control).
 
 ![Threadline showing @divy.zone quote post expanded inline with its nested reply thread inside a tinted well and sienna rail, without modals or scroll jump](screenshots/quote-replies.png)
 
@@ -65,7 +65,7 @@ All data loads directly in the browser from `https://public.api.bsky.app/xrpc` (
 1. `com.atproto.identity.resolveHandle?handle=<handle>`: resolves profile handles to DIDs (skipped for `did:` actors and 24-hour `localStorage` cache hits).
 2. `app.bsky.feed.getPostThread?uri=<at-uri>&depth=10&parentHeight=0`: loads the original post and up to 300 nested reply nodes (depth 8), firing in parallel with quote pagination so the root post and direct replies paint immediately.
 3. `app.bsky.feed.getQuotes?uri=<at-uri>&limit=100&cursor=<cursor>`: paginates up to 300 quote posts with zero quote-reply requests on initial load.
-4. `app.bsky.feed.getPostThread` (lazy per quote URI): triggered only when expanding a quote or clicking **Load all replies** (concurrency 4), deduplicating in-flight requests and caching per URI in memory and `localStorage` (`threadline:v1:q:<at-uri>`, 10-minute TTL).
+4. `app.bsky.feed.getPostThread` (lazy per quote URI): triggered only when expanding a quote or clicking **Load all quote replies** (concurrency 4), deduplicating in-flight requests and caching per URI in memory and `localStorage` (`threadline:v1:q:<at-uri>`, 10-minute TTL).
 
 ### Engagement scoring and limits
 
@@ -87,14 +87,14 @@ Measured in headless Google Chrome via `npm run screenshot` (`scripts/screenshot
 
 | Scenario | Root rendered | Quotes ready | Total load | Target |
 |---|---|---|---|---|
-| Example 1 (`atmospheregroups.org/3n3my6azrwc2b`, 1 direct reply, 21 quotes) cold | 423 ms | 466 ms | 467 ms | < 1,000 ms |
-| Example 1 `localStorage` cache hit (background revalidation: 143 ms) | 0 ms | 0 ms | 0 ms | < 200 ms |
-| Example 2 (`bsky.app/3n25midjy722x`, 81 reported / 76 loaded direct replies + 92 nested, 27 available quotes) cold | 800 ms | 508 ms | 817 ms | < 1,500 ms |
+| Example 1 (`atmospheregroups.org/3n3my6azrwc2b`, 1 direct reply, 21 quotes) cold | 451 ms | 442 ms | 460 ms | < 1,000 ms |
+| Example 1 `localStorage` cache hit (background revalidation: 113 ms) | 1 ms | 1 ms | 1 ms | < 200 ms |
+| Example 2 (`bsky.app/3n25midjy722x`, 81 reported / 76 loaded direct replies + 92 nested, 27 available of 28 quotes) cold | 484 ms | 444 ms | 501 ms | < 1,500 ms |
 
-- Shipped static code (`styles.css` + `js/*.js`): `134.4 KB` uncompressed, `30.8 KB` gzipped (budget `< 40 KB`), zero runtime dependencies.
+- Shipped static code (`styles.css` + `js/*.js`): `140.1 KB` uncompressed, `31.7 KB` gzipped (budget `< 40 KB`), zero runtime dependencies.
 - Initial load makes exactly 1 `getPostThread` request (zero quote-reply fetches until requested).
 - Expanding `@divy.zone` makes 1 network request with 0px scroll delta; collapsing and re-expanding makes 0 network requests.
-- Mobile 390x844: 0px horizontal overflow (`scrollWidth = 390`), 85 interactive controls checked with 0 below 44x44px, 47 deep replies (depth 4+) at minimum width 301px, and the `Quotes` jump link lands with the section header (`y = 64px`) and first two quote entries cleanly visible below the `47px` jump strip.
+- Mobile 390x844: 0px horizontal overflow (`scrollWidth = 390`), 165 interactive controls checked (including nested timestamp links and the engagement formula disclosure) with 0 below 44x44px, 47 deep replies (depth 4+) at minimum width 301px, and the `Quotes` jump link lands with the section header (`y = 64px`) and first two quote entries cleanly visible below the `47px` jump strip.
 
 ## Tests and verification
 
