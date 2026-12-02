@@ -1,9 +1,16 @@
-export const MAX_VISUALISED_QUOTES = 80;
 export const MAX_FETCHED_QUOTES = 300;
+export const INITIAL_DIRECT_REPLIES = 20;
+export const INITIAL_QUOTES = 25;
+export const INITIAL_REPLY_DEPTH = 2;
+export const INITIAL_CHILDREN_PER_BRANCH = 3;
+
 export const HERO_EXAMPLE_URL =
   'https://bsky.app/profile/atmospheregroups.org/post/3n3my6azrwc2b';
 export const REPLIES_EXAMPLE_URL =
   'https://bsky.app/profile/bsky.app/post/3n25midjy722x';
+
+export const VALID_SORTS = ['engaged', 'replied', 'oldest', 'newest'];
+export const VALID_FILTERS = ['all', 'with-replies', 'without-replies'];
 
 const DID_RE = /^did:[a-z]+:[a-zA-Z0-9._:%-]+$/;
 const HANDLE_RE =
@@ -88,20 +95,321 @@ export function computeEngagementScore(c) {
   );
 }
 
-export function sortQuotesAscending(quotes) {
-  return [...quotes].sort((a, b) => {
-    if (a.score !== b.score) return a.score - b.score;
-    const tA = a.indexedAt ? Date.parse(a.indexedAt) : 0;
-    const tB = b.indexedAt ? Date.parse(b.indexedAt) : 0;
-    return tA !== tB ? tA - tB : String(a.uri || '').localeCompare(String(b.uri || ''));
-  });
+export function getPostTimestamp(post) {
+  const raw = post?.createdAt || post?.indexedAt || '';
+  if (!raw) return 0;
+  const ms = Date.parse(raw);
+  return Number.isFinite(ms) ? ms : 0;
 }
 
-export function sampleEvenly(sortedItems, maxCount = MAX_VISUALISED_QUOTES) {
-  if (sortedItems.length <= maxCount) return { items: sortedItems, sampled: false };
-  const last = sortedItems.length - 1;
-  const items = Array.from({ length: maxCount }, (_, i) => sortedItems[Math.round((i * last) / (maxCount - 1))]);
-  return { items, sampled: true };
+export function comparePosts(a, b, sort = 'engaged') {
+  const scoreA = Number(a?.score) || 0;
+  const scoreB = Number(b?.score) || 0;
+  const repA = Number(a?.counts?.replies) || 0;
+  const repB = Number(b?.counts?.replies) || 0;
+  const timeA = getPostTimestamp(a);
+  const timeB = getPostTimestamp(b);
+  const uriA = String(a?.uri || '');
+  const uriB = String(b?.uri || '');
+
+  if (sort === 'replied') {
+    if (repA !== repB) return repB - repA;
+    if (scoreA !== scoreB) return scoreB - scoreA;
+    if (timeA !== timeB) return timeA - timeB;
+    return uriA.localeCompare(uriB);
+  }
+  if (sort === 'oldest') {
+    if (timeA !== timeB) return timeA - timeB;
+    return uriA.localeCompare(uriB);
+  }
+  if (sort === 'newest') {
+    if (timeA !== timeB) return timeB - timeA;
+    return uriA.localeCompare(uriB);
+  }
+  // Default: engaged (descending score, tie-break earlier indexedAt/createdAt)
+  if (scoreA !== scoreB) return scoreB - scoreA;
+  const idxA = a?.indexedAt ? Date.parse(a.indexedAt) || 0 : timeA;
+  const idxB = b?.indexedAt ? Date.parse(b.indexedAt) || 0 : timeB;
+  if (idxA !== idxB) return idxA - idxB;
+  return uriA.localeCompare(uriB);
+}
+
+export function sortQuotes(quotes, sort = 'engaged') {
+  return [...quotes].sort((a, b) => comparePosts(a.post || a, b.post || b, sort));
+}
+
+function sortChildBranches(children) {
+  if (!Array.isArray(children) || !children.length) return [];
+  return [...children]
+    .sort((a, b) => comparePosts(a.post, b.post, 'oldest'))
+    .map((child) => ({
+      ...child,
+      children: sortChildBranches(child.children),
+    }));
+}
+
+export function sortDirectReplies(nodes, { sort = 'engaged', rootAuthorDid = '' } = {}) {
+  if (!Array.isArray(nodes) || !nodes.length) return [];
+  const pinSelfReplies = Boolean(rootAuthorDid) && (sort === 'engaged' || sort === 'replied');
+  const pinned = [];
+  const rest = [];
+
+  for (const node of nodes) {
+    const withSortedChildren = {
+      ...node,
+      children: sortChildBranches(node.children),
+    };
+    if (pinSelfReplies && node.post?.author?.did === rootAuthorDid) {
+      pinned.push(withSortedChildren);
+    } else {
+      rest.push(withSortedChildren);
+    }
+  }
+
+  pinned.sort((a, b) => comparePosts(a.post, b.post, 'oldest'));
+  rest.sort((a, b) => comparePosts(a.post, b.post, sort));
+  return [...pinned, ...rest];
+}
+
+export function matchesReplyFilter(post, filter = 'all', loadedChildrenCount = 0) {
+  const replies = Math.max(Number(post?.counts?.replies) || 0, Number(loadedChildrenCount) || 0);
+  if (filter === 'with-replies') return replies > 0;
+  if (filter === 'without-replies') return replies === 0;
+  return true;
+}
+
+export function normaliseSearchQuery(rawQuery) {
+  return String(rawQuery || '').trim().toLowerCase();
+}
+
+export function matchesPostSearch(post, rawQuery) {
+  const q = normaliseSearchQuery(rawQuery);
+  if (!q) return true;
+  if (!post) return false;
+
+  const text = String(post.text || '').toLowerCase();
+  const displayName = String(post.author?.displayName || '').toLowerCase();
+  const handle = String(post.author?.handle || '').toLowerCase();
+  const atHandle = `@${handle}`;
+  const stripped = q.startsWith('@') ? q.slice(1) : q;
+
+  return (
+    text.includes(q) ||
+    displayName.includes(q) ||
+    atHandle.includes(q) ||
+    (stripped.length > 0 && handle.includes(stripped))
+  );
+}
+
+export function findSearchMatchRanges(text, rawQuery) {
+  const source = String(text || '');
+  const q = normaliseSearchQuery(rawQuery);
+  if (!source || !q) return [];
+
+  const lower = source.toLowerCase();
+  const ranges = [];
+  let pos = 0;
+  while (pos < lower.length) {
+    const idx = lower.indexOf(q, pos);
+    if (idx === -1) break;
+    ranges.push({ start: idx, end: idx + q.length });
+    pos = idx + q.length;
+  }
+  return ranges;
+}
+
+export function filterReplyTree(nodes, { query = '', filter = 'all', isTopLevel = true } = {}) {
+  const q = normaliseSearchQuery(query);
+  const out = [];
+  let matchCount = 0;
+  let directMatchCount = 0;
+  let nestedMatchCount = 0;
+
+  for (const node of nodes || []) {
+    if (isTopLevel && !matchesReplyFilter(node.post, filter, node.children?.length || 0)) {
+      continue;
+    }
+
+    const childResult = filterReplyTree(node.children || [], {
+      query: q,
+      filter: 'all',
+      isTopLevel: false,
+    });
+
+    const selfMatches = q ? matchesPostSearch(node.post, q) : true;
+    const hasMatchingDescendant = childResult.matchCount > 0;
+
+    if (!q || selfMatches || hasMatchingDescendant) {
+      if (q) {
+        if (selfMatches) {
+          matchCount += 1;
+          if (isTopLevel) directMatchCount += 1;
+          else nestedMatchCount += 1;
+        }
+        matchCount += childResult.matchCount;
+        nestedMatchCount += childResult.matchCount;
+      } else {
+        matchCount += 1 + childResult.matchCount;
+        if (isTopLevel) directMatchCount += 1;
+        else nestedMatchCount += 1;
+        nestedMatchCount += childResult.nestedMatchCount;
+      }
+
+      out.push({
+        ...node,
+        selfMatches: Boolean(q && selfMatches),
+        hasMatchingDescendant: Boolean(q && hasMatchingDescendant),
+        children: q ? childResult.nodes : node.children || [],
+      });
+    }
+  }
+
+  return { nodes: out, matchCount, directMatchCount, nestedMatchCount };
+}
+
+export function filterQuotes(quotes, { query = '', filter = 'all' } = {}) {
+  const q = normaliseSearchQuery(query);
+  const items = [];
+  let quoteMatches = 0;
+  let quoteReplyMatches = 0;
+  let unloadedWithRepliesCount = 0;
+
+  for (const quote of quotes || []) {
+    if (quote.post.counts.replies > 0 && !quote.repliesLoaded) {
+      unloadedWithRepliesCount += 1;
+    }
+
+    if (!matchesReplyFilter(quote.post, filter, quote.replyTree?.replies?.length || 0)) {
+      continue;
+    }
+
+    const selfMatches = q ? matchesPostSearch(quote.post, q) : true;
+    let matchingReplyTree = quote.replyTree;
+    let replyMatchCount = 0;
+
+    if (q && quote.repliesLoaded && quote.replyTree?.replies?.length) {
+      const res = filterReplyTree(quote.replyTree.replies, {
+        query: q,
+        filter: 'all',
+        isTopLevel: false,
+      });
+      matchingReplyTree = { ...quote.replyTree, replies: res.nodes };
+      replyMatchCount = res.matchCount;
+    }
+
+    if (!q || selfMatches || replyMatchCount > 0) {
+      if (q && selfMatches) quoteMatches += 1;
+      if (q && replyMatchCount > 0) quoteReplyMatches += replyMatchCount;
+      items.push({
+        quote,
+        selfMatches: Boolean(q && selfMatches),
+        replyMatchCount,
+        matchingReplyTree,
+      });
+    }
+  }
+
+  return {
+    items,
+    quoteMatches: q ? quoteMatches : items.length,
+    quoteReplyMatches,
+    unloadedWithRepliesCount,
+  };
+}
+
+export function parseUrlState(search = '') {
+  const params = new URLSearchParams(search);
+  const url = (params.get('url') || '').trim();
+  const q = (params.get('q') || '').trim();
+  const rawSort = (params.get('sort') || 'engaged').trim();
+  const rawFilter = (params.get('filter') || 'all').trim();
+  return {
+    url,
+    q,
+    sort: VALID_SORTS.includes(rawSort) ? rawSort : 'engaged',
+    filter: VALID_FILTERS.includes(rawFilter) ? rawFilter : 'all',
+  };
+}
+
+export function buildUrlSearch({ url = '', q = '', sort = 'engaged', filter = 'all' } = {}) {
+  const params = new URLSearchParams();
+  if (url) params.set('url', url);
+  const trimmedQ = String(q || '').trim();
+  if (trimmedQ) params.set('q', trimmedQ);
+  if (sort && sort !== 'engaged' && VALID_SORTS.includes(sort)) {
+    params.set('sort', sort);
+  }
+  if (filter && filter !== 'all' && VALID_FILTERS.includes(filter)) {
+    params.set('filter', filter);
+  }
+  const str = params.toString();
+  return str ? `?${str}` : '';
+}
+
+function collectAuthorsFromTree(nodes, set) {
+  for (const node of nodes || []) {
+    const id = node.post?.author?.did || node.post?.author?.handle;
+    if (id) set.add(id);
+    if (node.children?.length) collectAuthorsFromTree(node.children, set);
+  }
+}
+
+export function computeThreadSummary(threadState) {
+  if (!threadState?.root) return null;
+  const { root, replyTree, quotes = [], meta = {} } = threadState;
+  const directLoaded = replyTree?.replies?.length || 0;
+  const totalLoadedDirectTree = replyTree?.loadedCount || 0;
+  const nestedLoaded = Math.max(0, totalLoadedDirectTree - directLoaded);
+  const directReported = Math.max(Number(root.counts?.replies) || 0, directLoaded);
+
+  let quoteRepliesTotal = 0;
+  let unloadedQuotesWithReplies = 0;
+  let loadedQuoteThreadsCount = 0;
+  let totalQuotesWithReplies = 0;
+
+  const authors = new Set();
+  const rootId = root.author?.did || root.author?.handle;
+  if (rootId) authors.add(rootId);
+  collectAuthorsFromTree(replyTree?.replies || [], authors);
+
+  for (const q of quotes) {
+    const rc = Number(q.post?.counts?.replies) || 0;
+    quoteRepliesTotal += rc;
+    if (rc > 0) {
+      totalQuotesWithReplies += 1;
+      if (q.repliesLoaded) loadedQuoteThreadsCount += 1;
+      else unloadedQuotesWithReplies += 1;
+    }
+    const id = q.post?.author?.did || q.post?.author?.handle;
+    if (id) authors.add(id);
+    if (q.repliesLoaded && q.replyTree?.replies?.length) {
+      collectAuthorsFromTree(q.replyTree.replies, authors);
+    }
+  }
+
+  const byEngaged = sortQuotes(quotes, 'engaged');
+  const byReplied = sortQuotes(
+    quotes.filter((q) => (q.post?.counts?.replies || 0) > 0),
+    'replied',
+  );
+
+  return {
+    directReported,
+    directLoaded,
+    nestedLoaded,
+    quoteCount: quotes.length,
+    quoteReported: Math.max(Number(meta.totalQuotesReported) || 0, quotes.length),
+    unavailableQuotes: Number(meta.unavailableQuotes) || 0,
+    hitFetchCap: Boolean(meta.hitFetchCap),
+    quoteRepliesTotal,
+    uniqueAuthors: authors.size,
+    mostEngagedQuote: byEngaged[0] || null,
+    mostRepliedQuote: byReplied[0] || null,
+    notableQuotes: byEngaged.slice(0, 3),
+    unloadedQuotesWithReplies,
+    loadedQuoteThreadsCount,
+    totalQuotesWithReplies,
+  };
 }
 
 const numFmt = new Intl.NumberFormat('en-GB');
@@ -124,16 +432,6 @@ export function pluralise(count, singular, plural = `${singular}s`) {
 export function formatCountWithUnit(count, singular, plural = `${singular}s`) {
   const n = Math.max(0, Number(count) || 0);
   return `${formatCount(n)} ${pluralise(n, singular, plural)}`;
-}
-
-export function formatRepliesHeading(directReported, loadedTotal = 0, loadedDirect = 0) {
-  const direct = Math.max(0, Number(directReported) || 0, Number(loadedDirect) || 0);
-  const total = Math.max(0, Number(loadedTotal) || 0);
-  const directBase = Math.max(0, Number(loadedDirect) || 0);
-  const nested = Math.max(0, total - directBase);
-  if (direct === 0 && total === 0) return 'Replies';
-  if (nested > 0) return `Replies (${formatCount(direct)} direct, ${formatCount(nested)} nested)`;
-  return `Replies (${formatCount(direct)} direct)`;
 }
 
 export function formatTimestamp(iso) {

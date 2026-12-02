@@ -1,9 +1,9 @@
 {
   "name": "thread-orbit",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "private": true,
   "type": "module",
-  "description": "Orbit — a Bluesky thread as concentric orbits.",
+  "description": "Threadline: a reading-first Bluesky thread reader.",
   "scripts": {
     "test": "node --test test/parser.test.mjs",
     "screenshot": "node scripts/screenshot.cjs"

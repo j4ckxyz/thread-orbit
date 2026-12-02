@@ -2,26 +2,27 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
+const zlib = require('node:zlib');
 const { chromium } = require('playwright-core');
 
-const BASE_URL = process.env.ORBIT_URL || 'http://127.0.0.1:4173';
+const BASE_URL = process.env.THREADLINE_URL || 'http://127.0.0.1:4173';
 const CHROME_PATH = process.env.CHROME_PATH || '/usr/bin/google-chrome';
-const OUT_DIR = path.resolve(__dirname, '..', 'screenshots');
-const EXTRA_DIR = process.env.ORBIT_EXTRA_SCREENSHOTS || '';
+const ROOT_DIR = path.resolve(__dirname, '..');
+const OUT_DIR = path.join(ROOT_DIR, 'screenshots');
 
 const EXAMPLE_1 =
   'https://bsky.app/profile/atmospheregroups.org/post/3n3my6azrwc2b';
 const EXAMPLE_2 =
   'https://bsky.app/profile/bsky.app/post/3n25midjy722x';
 
-function parseHexColor(str) {
+function parseColor(str) {
   const s = String(str || '').trim();
-  const m = s.match(/^#([0-9a-f]{6})$/i);
-  if (m) {
+  const hex = s.match(/^#([0-9a-f]{6})$/i);
+  if (hex) {
     return [
-      parseInt(m[1].slice(0, 2), 16),
-      parseInt(m[1].slice(2, 4), 16),
-      parseInt(m[1].slice(4, 6), 16),
+      parseInt(hex[1].slice(0, 2), 16),
+      parseInt(hex[1].slice(2, 4), 16),
+      parseInt(hex[1].slice(4, 6), 16),
     ];
   }
   const rgb = s.match(/rgba?\(\s*(\d+),\s*(\d+),\s*(\d+)/i);
@@ -29,7 +30,7 @@ function parseHexColor(str) {
   return null;
 }
 
-function relativeLuminance([r, g, b]) {
+function luminance([r, g, b]) {
   const lin = [r, g, b].map((c) => {
     const v = c / 255;
     return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
@@ -37,84 +38,126 @@ function relativeLuminance([r, g, b]) {
   return 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2];
 }
 
-function contrastRatio(hexA, hexB) {
-  const a = parseHexColor(hexA);
-  const b = parseHexColor(hexB);
+function contrastRatio(aStr, bStr) {
+  const a = parseColor(aStr);
+  const b = parseColor(bStr);
   if (!a || !b) return 0;
-  const la = relativeLuminance(a);
-  const lb = relativeLuminance(b);
+  const la = luminance(a);
+  const lb = luminance(b);
   return Number(((Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05)).toFixed(2));
 }
 
-function rectsIntersect(a, b, pad = 0.5) {
-  return !(
-    a.right <= b.left + pad ||
-    b.right <= a.left + pad ||
-    a.bottom <= b.top + pad ||
-    b.bottom <= a.top + pad
-  );
-}
-
-function checkLabelOverlaps(boxes) {
-  const overlaps = [];
-  for (let i = 0; i < boxes.length; i += 1) {
-    for (let j = i + 1; j < boxes.length; j += 1) {
-      if (rectsIntersect(boxes[i], boxes[j])) {
-        overlaps.push({ a: boxes[i].handle, b: boxes[j].handle });
-      }
-    }
+function measureAssetSizes() {
+  const files = [
+    'styles.css',
+    'js/parser.js',
+    'js/api.js',
+    'js/render-ui.js',
+    'js/app.js',
+  ];
+  let rawBytes = 0;
+  let gzipBytes = 0;
+  const breakdown = {};
+  for (const rel of files) {
+    const buf = fs.readFileSync(path.join(ROOT_DIR, rel));
+    const gz = zlib.gzipSync(buf, { level: 9 });
+    rawBytes += buf.length;
+    gzipBytes += gz.length;
+    breakdown[rel] = { rawBytes: buf.length, gzipBytes: gz.length };
   }
-  return overlaps;
+  return {
+    rawBytes,
+    gzipBytes,
+    rawKB: Number((rawBytes / 1024).toFixed(1)),
+    gzipKB: Number((gzipBytes / 1024).toFixed(1)),
+    breakdown,
+  };
 }
 
-async function collectVisibleLabelBoxes(page) {
-  return page.evaluate(() => {
-    const els = Array.from(
-      document.querySelectorAll('.quote-label-group[data-label-visible="true"]'),
-    );
-    return els
-      .map((g) => {
-        const cs = window.getComputedStyle(g);
-        if (cs.display === 'none' || cs.visibility === 'hidden') return null;
-        const pill = g.querySelector('.quote-label-pill');
-        const handle = g.querySelector('.quote-label-handle')?.textContent || '';
-        const title = g.getAttribute('title') || '';
-        const r = (pill || g).getBoundingClientRect();
-        if (r.width === 0 || r.height === 0) return null;
-        return {
-          handle,
-          title,
-          left: r.left,
-          top: r.top,
-          right: r.right,
-          bottom: r.bottom,
-          width: r.width,
-          height: r.height,
-        };
-      })
-      .filter(Boolean);
-  });
+async function waitForThreadLoaded(page) {
+  await page.waitForFunction(() => {
+    const st = window.__threadline?.getState?.();
+    return Boolean(st?.thread?.root && !st.thread.quotesPending);
+  }, { timeout: 20_000 });
+  await page.evaluate(() => document.fonts?.ready);
 }
 
 async function measureThemeContrast(page) {
   const tokens = await page.evaluate(() => {
     const cs = window.getComputedStyle(document.documentElement);
+    const get = (k) => cs.getPropertyValue(k).trim();
     return {
-      canvas: cs.getPropertyValue('--bg-canvas').trim(),
-      orbitMinor: cs.getPropertyValue('--orbit-line').trim(),
-      orbitMajor: cs.getPropertyValue('--orbit-line-major').trim(),
+      page: get('--bg-page'),
+      surface: get('--bg-surface'),
+      well: get('--bg-well'),
+      inkPrimary: get('--ink-primary'),
+      inkSecondary: get('--ink-secondary'),
+      inkMuted: get('--ink-muted'),
+      accent: get('--accent'),
+      pine: get('--reply-pine'),
+      sienna: get('--quote-sienna'),
     };
   });
   return {
-    ...tokens,
-    minorRatio: contrastRatio(tokens.orbitMinor, tokens.canvas),
-    majorRatio: contrastRatio(tokens.orbitMajor, tokens.canvas),
+    tokens,
+    ratios: {
+      primaryOnPage: contrastRatio(tokens.inkPrimary, tokens.page),
+      primaryOnSurface: contrastRatio(tokens.inkPrimary, tokens.surface),
+      secondaryOnPage: contrastRatio(tokens.inkSecondary, tokens.page),
+      mutedOnPage: contrastRatio(tokens.inkMuted, tokens.page),
+      accentOnPage: contrastRatio(tokens.accent, tokens.page),
+      pineOnPage: contrastRatio(tokens.pine, tokens.page),
+      siennaOnPage: contrastRatio(tokens.sienna, tokens.page),
+    },
+  };
+}
+
+function attachNetworkTracker(page) {
+  const requests = [];
+  const failed = [];
+  const consoleErrors = [];
+  const pageErrors = [];
+
+  page.on('request', (req) => {
+    const url = req.url();
+    if (url.includes('public.api.bsky.app')) {
+      requests.push(url);
+    }
+  });
+  page.on('requestfailed', (req) => {
+    // Ignore intentional aborts
+    const errText = req.failure()?.errorText || '';
+    if (errText.includes('ERR_ABORTED')) return;
+    failed.push({ url: req.url(), error: errText });
+  });
+  page.on('console', (msg) => {
+    if (msg.type() === 'error') consoleErrors.push(msg.text());
+  });
+  page.on('pageerror', (err) => {
+    pageErrors.push(String(err));
+  });
+
+  return {
+    requests,
+    failed,
+    consoleErrors,
+    pageErrors,
+    clearRequests: () => { requests.length = 0; },
   };
 }
 
 async function run() {
   fs.mkdirSync(OUT_DIR, { recursive: true });
-  if (EXTRA_DIR) fs.mkdirSync(EXTRA_DIR, { recursive: true });
+  const assets = measureAssetSizes();
+  const report = {
+    assets,
+    contrast: {},
+    example1: {},
+    example2: {},
+    mobile: {},
+    keyboard: {},
+    errors: { console: [], page: [], failedRequests: [] },
+  };
 
   const browser = await chromium.launch({
     executablePath: CHROME_PATH,
@@ -122,745 +165,429 @@ async function run() {
     args: ['--no-sandbox', '--disable-dev-shm-usage'],
   });
 
-  const summary = {
-    landingNoAutoFetch: false,
-    contrast: {},
-    example1: {},
-    example1Cache: {},
-    inspector: {},
-    mobileExample1: {},
-    mobileExample2: {},
-    example2: {},
-    consoleErrors: [],
-    pageErrors: [],
-    failedRequests: [],
-  };
-
-  function attachErrorListeners(page, label) {
-    page.on('console', (msg) => {
-      if (msg.type() === 'error') {
-        summary.consoleErrors.push(`[${label}] ${msg.text()}`);
-      }
-    });
-    page.on('pageerror', (err) => {
-      summary.pageErrors.push(`[${label}] ${err.message}`);
-    });
-    page.on('requestfailed', (req) => {
-      summary.failedRequests.push(
-        `[${label}] ${req.url()} (${req.failure()?.errorText || 'failed'})`,
-      );
-    });
-  }
-
   try {
-    // 1. Landing state check (no auto-fetch on bare URL)
-    {
-      const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
-      const page = await ctx.newPage();
-      attachErrorListeners(page, 'landing');
-      let apiHits = 0;
-      page.on('request', (req) => {
-        if (req.url().includes('public.api.bsky.app')) apiHits += 1;
-      });
-      await page.goto(BASE_URL, { waitUntil: 'networkidle' });
-      const prefilled = await page.inputValue('#post-url-input');
-      const overlayVisible = await page.isVisible('#landing-overlay');
-      summary.landingNoAutoFetch =
-        apiHits === 0 && prefilled === EXAMPLE_1 && overlayVisible;
-      await ctx.close();
-    }
+    // ---------------------------------------------------------
+    // 1. Example 1 (Desktop 1440x900) - cold load, quote expand, bulk load, search, sort/filter, URL reload, cache hit
+    // ---------------------------------------------------------
+    const ctx1 = await browser.newContext({
+      viewport: { width: 1440, height: 900 },
+      colorScheme: 'light',
+    });
+    const page1 = await ctx1.newPage();
+    const net1 = attachNetworkTracker(page1);
 
-    // 2. Example 1 — Desktop 1440x900 light + dark contrast + inspector + cache hit
-    {
-      const ctx = await browser.newContext({
-        viewport: { width: 1440, height: 900 },
-        colorScheme: 'light',
-      });
-      const page = await ctx.newPage();
-      attachErrorListeners(page, 'example1');
+    await page1.goto(`${BASE_URL}/?url=${encodeURIComponent(EXAMPLE_1)}`, { waitUntil: 'domcontentloaded' });
+    await waitForThreadLoaded(page1);
 
-      const target1 = `${BASE_URL}/?url=${encodeURIComponent(EXAMPLE_1)}`;
-      await page.goto(target1, { waitUntil: 'domcontentloaded' });
-      await page.waitForFunction(
-        () => window.__orbitPerf && window.__orbitPerf.fromCache === false && window.__orbitPerf.totalMs > 0,
-        { timeout: 20_000 },
-      );
-      await page.evaluate(() => document.fonts.ready);
-      await page.waitForTimeout(950);
-
-      summary.contrast.light = await measureThemeContrast(page);
-
-      const ex1Data = await page.evaluate(() => {
-        const stageRect = document.getElementById('orbit-stage').getBoundingClientRect();
-        const vp = document.getElementById('orbit-viewport');
-        const m = (vp?.getAttribute('transform') || '').match(/scale\(([\d.]+)\)/);
-        const svgScale = m ? Number(m[1]) : 1;
-
-        const quoteNodes = Array.from(document.querySelectorAll('.quote-node'));
-        const scores = quoteNodes.map((n) => Number(n.getAttribute('data-score')));
-        const sortedAsc = scores.every((s, i) => i === 0 || s >= scores[i - 1]);
-        const ledgerRows = document.querySelectorAll('.ledger-row').length;
-        const centreEl = document.querySelector('[data-role="centre-post"]');
-        const centreBody = document.querySelector('.centre-text');
-        const centreCounts = document.querySelector('.centre-counts');
-        const bodyCssPx = centreBody ? parseFloat(getComputedStyle(centreBody).fontSize) : 0;
-        const countsCssPx = centreCounts ? parseFloat(getComputedStyle(centreCounts).fontSize) : 0;
-
-        const firstHandle = document.querySelector('.quote-label-handle');
-        const firstScore = document.querySelector('.quote-label-score');
-        const handleCssPx = firstHandle ? parseFloat(getComputedStyle(firstHandle).fontSize) : 0;
-        const scoreCssPx = firstScore ? parseFloat(getComputedStyle(firstScore).fontSize) : 0;
-
-        const haloLabel =
-          document.querySelector('[data-role="inner-halo-label"] text')?.textContent || '';
-        const replyDots = document.querySelectorAll('.reply-node').length;
-        const mapKeyEl = document.getElementById('stage-map-key');
-        const mapKeyRect = mapKeyEl && !mapKeyEl.hidden ? mapKeyEl.getBoundingClientRect() : null;
-        const quietEl = document.querySelector('[data-role="scale-quietest"]');
-        const loudEl = document.querySelector('[data-role="scale-loudest"]');
-        const quietRect = quietEl ? quietEl.getBoundingClientRect() : null;
-        const loudRect = loudEl ? loudEl.getBoundingClientRect() : null;
-
-        const ledgerShell = document.getElementById('ledger-scroll-shell');
-        const ledgerWrap = document.getElementById('ledger-list-wrap');
-        const ledgerCue = ledgerShell?.querySelector('.scroll-fade-cue');
-        const ledgerWrapRect = ledgerWrap ? ledgerWrap.getBoundingClientRect() : null;
-        const ledgerCueRect = ledgerCue ? ledgerCue.getBoundingClientRect() : null;
-        const ledgerCueHits =
-          ledgerCueRect && ledgerCueRect.width > 0 && ledgerCueRect.height > 0
-            ? document
-                .elementsFromPoint(
-                  ledgerCueRect.left + ledgerCueRect.width / 2,
-                  ledgerCueRect.top + ledgerCueRect.height / 2,
-                )
-                .map((el) => (typeof el.className === 'string' && el.className.trim() ? `.${el.className.trim().split(/\s+/).join('.')}` : el.tagName.toLowerCase()))
-            : [];
-        const topShortcut = document.getElementById('ledger-top-btn');
-        const colHead = document.getElementById('ledger-col-head');
-        const statusText = document.getElementById('status-readout')?.textContent?.trim() || '';
-        const ledgerHeadingText = document.getElementById('ledger-heading')?.textContent?.trim() || '';
-        const legendText = document.querySelector('.legend-block')?.textContent?.replace(/\s+/g, ' ').trim() || '';
-        const stageKeyText = mapKeyEl?.textContent?.replace(/\s+/g, ' ').trim() || '';
-
-        return {
-          quoteCount: quoteNodes.length,
-          sortedAsc,
-          scores,
-          ledgerRows,
-          centreVisible: Boolean(centreEl),
-          svgScale: Number(svgScale.toFixed(4)),
-          effectiveCentreBodyPx: Number((bodyCssPx * svgScale).toFixed(2)),
-          effectiveCentreCountsPx: Number((countsCssPx * svgScale).toFixed(2)),
-          effectiveHandlePx: Number((handleCssPx * svgScale).toFixed(2)),
-          effectiveScorePx: Number((scoreCssPx * svgScale).toFixed(2)),
-          haloLabel,
-          replyDots,
-          mapKeyVisible: Boolean(mapKeyRect && mapKeyRect.width > 0),
-          mapKeyRect: mapKeyRect
-            ? { left: mapKeyRect.left, top: mapKeyRect.top, right: mapKeyRect.right, bottom: mapKeyRect.bottom }
-            : null,
-          quietestVisible: Boolean(quietRect && quietRect.width > 0),
-          loudestVisible: Boolean(loudRect && loudRect.width > 0),
-          quietRect: quietRect
-            ? { left: quietRect.left, top: quietRect.top, right: quietRect.right, bottom: quietRect.bottom }
-            : null,
-          loudRect: loudRect
-            ? { left: loudRect.left, top: loudRect.top, right: loudRect.right, bottom: loudRect.bottom }
-            : null,
-          stageRect: {
-            left: stageRect.left,
-            top: stageRect.top,
-            right: stageRect.right,
-            bottom: stageRect.bottom,
-          },
-          statusText,
-          ledgerHeadingText,
-          legendText,
-          stageKeyText,
-          mostEngagedText: topShortcut ? topShortcut.textContent.replace(/\s+/g, ' ').trim() : '',
-          ledgerColHeadVisible: Boolean(colHead && !colHead.hidden),
-          ledgerHasScrollCue: Boolean(ledgerShell?.classList.contains('has-more-below')),
-          ledgerWrapRect: ledgerWrapRect
-            ? {
-                top: Number(ledgerWrapRect.top.toFixed(1)),
-                bottom: Number(ledgerWrapRect.bottom.toFixed(1)),
-                height: Number(ledgerWrapRect.height.toFixed(1)),
-                scrollHeight: ledgerWrap.scrollHeight,
-              }
-            : null,
-          ledgerCueRect: ledgerCueRect
-            ? {
-                top: Number(ledgerCueRect.top.toFixed(1)),
-                bottom: Number(ledgerCueRect.bottom.toFixed(1)),
-                height: Number(ledgerCueRect.height.toFixed(1)),
-              }
-            : null,
-          ledgerCueHits,
-          perf: window.__orbitPerf,
-        };
-      });
-
-      const ex1Boxes = await collectVisibleLabelBoxes(page);
-      const ex1Overlaps = checkLabelOverlaps(ex1Boxes);
-      const clippedLabels = ex1Boxes.filter(
-        (b) =>
-          b.left < ex1Data.stageRect.left - 1 ||
-          b.right > ex1Data.stageRect.right + 1 ||
-          b.top < ex1Data.stageRect.top - 1 ||
-          b.bottom > ex1Data.stageRect.bottom + 1,
-      );
-      const keyCollisions = ex1Data.mapKeyRect
-        ? ex1Boxes.filter((b) => rectsIntersect(b, ex1Data.mapKeyRect, 0))
-        : [];
-      const scaleCollisions = ex1Boxes.filter(
-        (b) =>
-          (ex1Data.quietRect && rectsIntersect(b, ex1Data.quietRect, 0)) ||
-          (ex1Data.loudRect && rectsIntersect(b, ex1Data.loudRect, 0)),
-      );
-      const allLabelsHaveTitle = ex1Boxes.every((b) => b.title.startsWith('@'));
-
-      summary.example1 = {
-        ...ex1Data,
-        visibleLabels: ex1Boxes.length,
-        allLabelsHaveTitle,
-        labelOverlaps: ex1Overlaps.length,
-        overlapPairs: ex1Overlaps.map((o) => `${o.a} <-> ${o.b}`),
-        clippedLabels: clippedLabels.map((b) => b.handle),
-        keyCollisions: keyCollisions.map((b) => b.handle),
-        scaleCollisions: scaleCollisions.map((b) => b.handle),
+    const ex1InitialRequests = [...net1.requests];
+    const ex1State = await page1.evaluate(() => {
+      const st = window.__threadline.getState();
+      const rootText = document.querySelector('.root-prose')?.textContent || '';
+      const emptyRepliesText = document.querySelector('#replies-list .section-empty')?.textContent || '';
+      const renderedQuotes = document.querySelectorAll('#quotes-list > .quote-entry').length;
+      const summaryText = document.querySelector('#summary-content')?.textContent || '';
+      const overflow = document.documentElement.scrollWidth > window.innerWidth;
+      return {
+        perf: st.perf,
+        directCount: st.thread.replyTree.replies.length,
+        quoteCount: st.thread.quotes.length,
+        renderedQuotes,
+        rootTextLen: rootText.length,
+        emptyRepliesText,
+        summaryText,
+        overflow,
       };
+    });
 
-      await page.screenshot({ path: path.join(OUT_DIR, 'desktop.png') });
+    report.contrast.light = await measureThemeContrast(page1);
+    await page1.click('#theme-toggle');
+    report.contrast.dark = await measureThemeContrast(page1);
+    await page1.click('#theme-toggle'); // back to light
 
-      // Test "Most engaged" shortcut clicks & selects last quote
-      await page.click('#ledger-top-btn');
-      await page.waitForSelector('#inspector-panel:not([hidden])');
-      const topSelectedBadge = await page.textContent('#inspector-rank-badge');
-      summary.example1.mostEngagedJumpBadge = topSelectedBadge?.trim() || '';
-      await page.click('#inspector-close-btn');
-      await page.waitForSelector('#inspector-panel', { state: 'hidden' });
+    // Verify 0 quote-reply requests on initial load (only 1 getPostThread for root)
+    const initialThreadReqs = ex1InitialRequests.filter((u) => u.includes('getPostThread'));
+    const initialQuotesReqs = ex1InitialRequests.filter((u) => u.includes('getQuotes'));
 
-      // 3. Open inspector on divy.zone quote (has direct + nested reply)
-      const divyIdx = await page.evaluate(() => {
-        const nodes = Array.from(document.querySelectorAll('.quote-node'));
-        return nodes.findIndex((n) => n.getAttribute('data-handle') === 'divy.zone');
-      });
-      if (divyIdx < 0) {
-        throw new Error('Could not find divy.zone quote node in Example 1');
-      }
-      await page.click(`.ledger-row[data-quote-index="${divyIdx}"]`);
-      await page.waitForSelector('#inspector-panel:not([hidden])');
-      await page.waitForSelector('#inspector-body .reply-item');
-      await page.waitForTimeout(300);
+    // Expand @divy.zone quote
+    const divyEntry = page1.locator('#quotes-list .quote-entry').filter({
+      has: page1.locator('.post-handle', { hasText: /^@divy\.zone$/ }),
+    }).first();
+    const divyToggle = divyEntry.locator('[data-quote-toggle]');
+    await divyToggle.scrollIntoViewIfNeeded();
+    await page1.waitForTimeout(100);
+    const scrollBeforeExpand = await page1.evaluate(() => window.scrollY);
+    net1.clearRequests();
+    await divyToggle.click();
 
-      await page.screenshot({ path: path.join(OUT_DIR, 'inspector.png') });
+    await page1.waitForFunction(() => {
+      const entries = Array.from(document.querySelectorAll('#quotes-list .quote-entry'));
+      const divy = entries.find((e) => e.querySelector('.post-handle')?.textContent?.trim() === '@divy.zone');
+      if (!divy) return false;
+      const well = divy.querySelector('.quote-replies-well');
+      return well && !well.hidden && well.querySelectorAll('.reply-item').length > 0;
+    }, { timeout: 15_000 });
 
-      const inspectorBeforeScroll = await page.evaluate(() => {
-        const headerBadge = document.getElementById('inspector-rank-badge')?.textContent?.trim() || '';
-        const breakdownCells = Array.from(document.querySelectorAll('.breakdown-cell')).map((c) =>
-          c.textContent.replace(/\s+/g, ' ').trim(),
-        );
-        const repliesHeading = document.querySelector('.replies-heading')?.textContent?.trim() || '';
-        const depth1 = document.querySelector('.reply-item[data-depth="1"]');
-        const depth2 = document.querySelector('.reply-item[data-depth="2"]');
-        const nestedList = document.querySelector('.reply-tree-nested');
-        const nestedIndentPx =
-          depth1 && depth2
-            ? Number((depth2.getBoundingClientRect().left - depth1.getBoundingClientRect().left).toFixed(1))
-            : 0;
-        const railBorderWidth = nestedList ? getComputedStyle(nestedList).borderLeftWidth : '';
-        const replyContext = depth2?.querySelector('.reply-context')?.textContent?.trim() || '';
-        const wrap = document.getElementById('inspector-body-wrap');
-        const body = document.getElementById('inspector-body');
-        const cue = wrap?.querySelector('.scroll-fade-cue');
-        const bodyRect = body ? body.getBoundingClientRect() : null;
-        const cueRect = cue ? cue.getBoundingClientRect() : null;
-        const cueHits =
-          cueRect && cueRect.width > 0 && cueRect.height > 0
-            ? document
-                .elementsFromPoint(
-                  cueRect.left + cueRect.width / 2,
-                  cueRect.top + cueRect.height / 2,
-                )
-                .map((el) => (typeof el.className === 'string' && el.className.trim() ? `.${el.className.trim().split(/\s+/).join('.')}` : el.tagName.toLowerCase()))
-            : [];
-        return {
-          headerBadge,
-          handle: document.querySelector('.insp-handle')?.textContent || '',
-          breakdownCells,
-          repliesHeading,
-          replyItems: document.querySelectorAll('#inspector-body .reply-item').length,
-          nestedIndentPx,
-          railBorderWidth,
-          replyContext,
-          scoreTotal: document.querySelector('.breakdown-total')?.textContent || '',
-          hasCanonicalLink: Boolean(
-            document.querySelector('#inspector-body a.external-link[href*="bsky.app"]'),
-          ),
-          hasScrollCueAtTop: Boolean(wrap?.classList.contains('has-more-below')),
-          scrollHeight: body?.scrollHeight || 0,
-          clientHeight: body?.clientHeight || 0,
-          bodyRect: bodyRect
-            ? {
-                top: Number(bodyRect.top.toFixed(1)),
-                bottom: Number(bodyRect.bottom.toFixed(1)),
-                height: Number(bodyRect.height.toFixed(1)),
+    const divyExpandRequests = [...net1.requests];
+    const scrollAfterExpand = await page1.evaluate(() => window.scrollY);
+    const divyReplyItems = await page1.evaluate(() => {
+      const entries = Array.from(document.querySelectorAll('#quotes-list .quote-entry'));
+      const divy = entries.find((e) => e.querySelector('.post-handle')?.textContent?.trim() === '@divy.zone');
+      return divy ? divy.querySelectorAll('.quote-replies-well .reply-item').length : 0;
+    });
+
+    // Capture screenshots/quote-replies.png showing @divy.zone expanded inline
+    await divyEntry.scrollIntoViewIfNeeded();
+    await page1.evaluate(() => window.scrollBy(0, -135));
+    await page1.waitForTimeout(150);
+    await page1.screenshot({ path: path.join(OUT_DIR, 'quote-replies.png') });
+
+    // Collapse & re-expand @divy.zone -> must make ZERO network requests
+    net1.clearRequests();
+    await divyToggle.click();
+    await page1.waitForTimeout(80);
+    await divyToggle.click();
+    await page1.waitForTimeout(150);
+    const divyReexpandRequests = [...net1.requests];
+
+    // Test "Load all replies" on Example 1
+    const loadAllBtn = page1.locator('#load-all-replies-btn');
+    await loadAllBtn.scrollIntoViewIfNeeded();
+    await page1.evaluate(() => window.scrollBy(0, -140));
+    let sawProgress = false;
+    await loadAllBtn.click();
+
+    // Check progress visibility while loading or completion
+    const progressObserved = await page1.evaluate(async () => {
+      const txt = document.getElementById('bulk-progress-text')?.textContent || '';
+      return txt;
+    });
+    if (progressObserved.includes('Loading')) sawProgress = true;
+
+    await page1.waitForFunction(() => {
+      const note = document.getElementById('all-replies-loaded-note');
+      return note && !note.hidden;
+    }, { timeout: 30_000 });
+
+    const allLoadedNoteText = await page1.locator('#all-replies-loaded-note').textContent();
+
+    // Pick a distinctive word inside a loaded quote reply (not in the root or quote post itself) to verify search in quote replies
+    const searchProbe = await page1.evaluate(() => {
+      const st = window.__threadline.getState();
+      const quotes = st.thread.quotes;
+      for (const q of quotes) {
+        if (!q.repliesLoaded || !q.replyTree?.replies?.length) continue;
+        const walk = (nodes) => {
+          for (const n of nodes) {
+            const words = (n.post.text || '').match(/[a-zA-Z]{6,}/g) || [];
+            for (const w of words) {
+              const lw = w.toLowerCase();
+              const inQuoteText = (q.post.text || '').toLowerCase().includes(lw);
+              if (!inQuoteText && lw !== 'bluesky' && lw !== 'https') {
+                return { word: w, handle: q.post.author.handle };
               }
-            : null,
-          cueRect: cueRect
-            ? {
-                top: Number(cueRect.top.toFixed(1)),
-                bottom: Number(cueRect.bottom.toFixed(1)),
-                height: Number(cueRect.height.toFixed(1)),
-              }
-            : null,
-          cueHits,
-        };
-      });
-
-      // Scroll inspector body to bottom and confirm last reply action row is reachable
-      const inspectorAfterScroll = await page.evaluate(() => {
-        const body = document.getElementById('inspector-body');
-        const wrap = document.getElementById('inspector-body-wrap');
-        body.scrollTop = body.scrollHeight;
-        body.dispatchEvent(new Event('scroll'));
-        const items = document.querySelectorAll('#inspector-body .reply-item');
-        const lastFoot = items[items.length - 1]?.querySelector('.reply-foot');
-        const bodyRect = body.getBoundingClientRect();
-        const footRect = lastFoot?.getBoundingClientRect();
-        return {
-          hasScrollCueAtBottom: Boolean(wrap?.classList.contains('has-more-below')),
-          lastReplyFootVisible: Boolean(
-            footRect && footRect.bottom <= bodyRect.bottom + 2 && footRect.top >= bodyRect.top,
-          ),
-        };
-      });
-
-      summary.inspector = { ...inspectorBeforeScroll, ...inspectorAfterScroll };
-
-      // 4. Reload Example 1 from localStorage cache to measure cache-hit speed
-      await page.goto(target1, { waitUntil: 'domcontentloaded' });
-      await page.waitForFunction(
-        () => window.__orbitPerf && window.__orbitPerf.fromCache === true,
-        { timeout: 10_000 },
-      );
-      summary.example1Cache = await page.evaluate(() => window.__orbitPerf);
-
-      // Dark mode contrast measurement (and optional screenshot)
-      {
-        const darkCtx = await browser.newContext({
-          viewport: { width: 1440, height: 900 },
-          colorScheme: 'dark',
-        });
-        const darkPage = await darkCtx.newPage();
-        attachErrorListeners(darkPage, 'dark');
-        await darkPage.goto(target1, { waitUntil: 'domcontentloaded' });
-        await darkPage.waitForFunction(
-          () => window.__orbitPerf && window.__orbitPerf.totalMs > 0,
-          { timeout: 20_000 },
-        );
-        await darkPage.evaluate(() => document.fonts.ready);
-        await darkPage.waitForTimeout(900);
-        summary.contrast.dark = await measureThemeContrast(darkPage);
-        if (EXTRA_DIR) {
-          await darkPage.screenshot({ path: path.join(EXTRA_DIR, 'desktop-dark.png') });
-        }
-        await darkCtx.close();
-      }
-
-      await ctx.close();
-    }
-
-    // 5. Mobile 390x844, Example 1
-    {
-      const ctx = await browser.newContext({
-        viewport: { width: 390, height: 844 },
-        colorScheme: 'light',
-      });
-      const page = await ctx.newPage();
-      attachErrorListeners(page, 'mobile1');
-
-      const target1 = `${BASE_URL}/?url=${encodeURIComponent(EXAMPLE_1)}`;
-      await page.goto(target1, { waitUntil: 'domcontentloaded' });
-      await page.waitForFunction(
-        () => window.__orbitPerf && window.__orbitPerf.totalMs > 0,
-        { timeout: 20_000 },
-      );
-      await page.evaluate(() => document.fonts.ready);
-      await page.waitForTimeout(900);
-
-      await page.screenshot({ path: path.join(OUT_DIR, 'mobile.png') });
-
-      const mob1 = await page.evaluate(() => {
-        const vp = document.getElementById('orbit-viewport');
-        const m = (vp?.getAttribute('transform') || '').match(/scale\(([\d.]+)\)/);
-        const svgScale = m ? Number(m[1]) : 0;
-
-        const visibleLabels = Array.from(document.querySelectorAll('.quote-label-group')).filter((el) => {
-          const cs = getComputedStyle(el);
-          const r = el.getBoundingClientRect();
-          return cs.display !== 'none' && r.width > 0 && r.height > 0;
-        }).length;
-
-        const haloLabelEl = document.querySelector('[data-role="inner-halo-label"]');
-        const haloLabelVisible = Boolean(
-          haloLabelEl && getComputedStyle(haloLabelEl).display !== 'none' && haloLabelEl.getBoundingClientRect().width > 0,
-        );
-
-        const controlsEl = document.querySelector('.map-controls');
-        const mapControlsVisible = Boolean(
-          controlsEl && getComputedStyle(controlsEl).display !== 'none' && controlsEl.getBoundingClientRect().width > 0,
-        );
-
-        const captionEl = document.getElementById('mobile-map-caption');
-        const captionVisible = Boolean(
-          captionEl && !captionEl.hidden && getComputedStyle(captionEl).display !== 'none' && captionEl.getBoundingClientRect().height > 0,
-        );
-
-        const measureControls = (selectors) => {
-          const out = [];
-          for (const sel of selectors) {
-            const el = document.querySelector(sel);
-            if (!el) continue;
-            const cs = getComputedStyle(el);
-            if (cs.display === 'none' || cs.visibility === 'hidden') continue;
-            const r = el.getBoundingClientRect();
-            out.push({
-              selector: sel,
-              width: Number(r.width.toFixed(1)),
-              height: Number(r.height.toFixed(1)),
-            });
+            }
+            const sub = walk(n.children || []);
+            if (sub) return sub;
           }
-          return out;
+          return null;
         };
-
-        const mainControls = measureControls([
-          '#load-btn',
-          '#example-hero-btn',
-          '#theme-btn',
-          '#clear-input-btn',
-          '#mobile-replies-btn',
-          '#mobile-quotes-link',
-          '#ledger-top-btn',
-          '.ledger-row',
-        ]);
-
-        const svgInteractiveCount = document.querySelectorAll(
-          '#orbit-svg [role="button"], #orbit-svg [tabindex]',
-        ).length;
-
-        const centreCardEl = document.querySelector('.centre-card');
-        const centreCardVisible = Boolean(
-          centreCardEl &&
-            getComputedStyle(centreCardEl).display !== 'none' &&
-            centreCardEl.getBoundingClientRect().width > 0,
-        );
-        const svgTextCount = document.querySelectorAll('#orbit-svg text').length;
-        const svgForeignObjectCount = document.querySelectorAll('#orbit-svg foreignObject').length;
-        const stageRect = document.getElementById('orbit-stage')?.getBoundingClientRect();
-        const markerEl = document.getElementById('mobile-centre-marker');
-        const markerRect =
-          markerEl && !markerEl.hidden && getComputedStyle(markerEl).display !== 'none'
-            ? markerEl.getBoundingClientRect()
-            : null;
-
-        return {
-          scrollWidth: document.documentElement.scrollWidth,
-          clientWidth: document.documentElement.clientWidth,
-          svgScale: Number(svgScale.toFixed(4)),
-          visibleLabels,
-          haloLabelVisible,
-          mapControlsVisible,
-          captionVisible,
-          captionText: captionEl?.textContent?.trim() || '',
-          centreCardVisible,
-          svgTextCount,
-          svgForeignObjectCount,
-          markerRect: markerRect
-            ? {
-                left: Number(markerRect.left.toFixed(1)),
-                top: Number(markerRect.top.toFixed(1)),
-                width: Number(markerRect.width.toFixed(1)),
-                height: Number(markerRect.height.toFixed(1)),
-                centerOffsetX: Number(
-                  (markerRect.left + markerRect.width / 2 - (stageRect.left + stageRect.width / 2)).toFixed(1),
-                ),
-                centerOffsetY: Number(
-                  (markerRect.top + markerRect.height / 2 - (stageRect.top + stageRect.height / 2)).toFixed(1),
-                ),
-              }
-            : null,
-          summaryRepliesText: document.getElementById('mobile-replies-count')?.textContent?.trim() || '',
-          summaryQuotesText: document.getElementById('mobile-quotes-count')?.textContent?.trim() || '',
-          quoteNodes: document.querySelectorAll('.quote-node').length,
-          ledgerRows: document.querySelectorAll('.ledger-row').length,
-          svgInteractiveCount,
-          mainControls,
-        };
-      });
-
-      // Click quotes summary link and verify ledger is in view
-      await page.click('#mobile-quotes-link');
-      await page.waitForTimeout(350);
-      const ledgerReached = await page.evaluate(() => {
-        const r = document.getElementById('ledger-heading').getBoundingClientRect();
-        return r.top >= -10 && r.top < window.innerHeight;
-      });
-
-      // Open inspector on mobile to measure back/prev/next/close control sizes
-      await page.click('.ledger-row[data-quote-index="0"]');
-      await page.waitForSelector('#inspector-panel:not([hidden])');
-      await page.waitForTimeout(200);
-      const inspectorControls = await page.evaluate(() => {
-        const sels = ['#inspector-back-btn', '#inspector-prev-btn', '#inspector-next-btn', '#inspector-close-btn'];
-        return sels.map((sel) => {
-          const r = document.querySelector(sel).getBoundingClientRect();
-          return { selector: sel, width: Number(r.width.toFixed(1)), height: Number(r.height.toFixed(1)) };
-        });
-      });
-
-      const allControls = [...mob1.mainControls, ...inspectorControls];
-      const undersizedControls = allControls.filter((c) => c.width < 43.5 || c.height < 43.5);
-
-      summary.mobileExample1 = {
-        ...mob1,
-        ledgerReached,
-        inspectorControls,
-        undersizedControls,
-      };
-
-      await ctx.close();
-    }
-
-    // 6. Mobile 390x844, Example 2 (81 direct replies -> centre inspector)
-    {
-      const ctx = await browser.newContext({
-        viewport: { width: 390, height: 844 },
-        colorScheme: 'light',
-      });
-      const page = await ctx.newPage();
-      attachErrorListeners(page, 'mobile2');
-
-      const target2 = `${BASE_URL}/?url=${encodeURIComponent(EXAMPLE_2)}`;
-      await page.goto(target2, { waitUntil: 'domcontentloaded' });
-      await page.waitForFunction(
-        () => window.__orbitPerf && window.__orbitPerf.totalMs > 0,
-        { timeout: 25_000 },
-      );
-      await page.evaluate(() => document.fonts.ready);
-      await page.waitForTimeout(900);
-
-      const beforeClick = await page.evaluate(() => ({
-        scrollWidth: document.documentElement.scrollWidth,
-        clientWidth: document.documentElement.clientWidth,
-        summaryRepliesText: document.getElementById('mobile-replies-count')?.textContent?.trim() || '',
-        summaryQuotesText: document.getElementById('mobile-quotes-count')?.textContent?.trim() || '',
-        ledgerRows: document.querySelectorAll('.ledger-row').length,
-      }));
-
-      await page.click('#mobile-replies-btn');
-      await page.waitForSelector('#inspector-panel:not([hidden])');
-      await page.waitForSelector('#inspector-body .reply-item');
-      await page.waitForTimeout(250);
-
-      const centreInsp = await page.evaluate(() => ({
-        headerBadge: document.getElementById('inspector-rank-badge')?.textContent?.trim() || '',
-        repliesHeading: document.querySelector('.replies-heading')?.textContent?.trim() || '',
-        replyItems: document.querySelectorAll('#inspector-body .reply-item').length,
-      }));
-
-      if (EXTRA_DIR) {
-        await page.screenshot({ path: path.join(EXTRA_DIR, 'mobile-ex2-inspector.png') });
+        const found = walk(q.replyTree.replies);
+        if (found) return found;
       }
+      return { word: 'divy', handle: 'divy.zone' };
+    });
 
-      summary.mobileExample2 = { ...beforeClick, centreInsp };
-      await ctx.close();
-    }
+    await page1.fill('#search-input', searchProbe.word);
+    await page1.waitForTimeout(350);
+    const searchReplyResult = await page1.evaluate(() => ({
+      status: document.getElementById('toolbar-status')?.textContent || '',
+      markCount: document.querySelectorAll('mark').length,
+      wellMarkCount: document.querySelectorAll('.quote-replies-well mark').length,
+      url: window.location.search,
+    }));
 
-    // 7. Example 2 — Desktop 1440x900
-    {
-      const ctx = await browser.newContext({
-        viewport: { width: 1440, height: 900 },
-        colorScheme: 'light',
-      });
-      const page = await ctx.newPage();
-      attachErrorListeners(page, 'example2');
-
-      const target2 = `${BASE_URL}/?url=${encodeURIComponent(EXAMPLE_2)}`;
-      await page.goto(target2, { waitUntil: 'domcontentloaded' });
-      await page.waitForFunction(
-        () => window.__orbitPerf && window.__orbitPerf.fromCache === false && window.__orbitPerf.totalMs > 0,
-        { timeout: 25_000 },
-      );
-      await page.evaluate(() => document.fonts.ready);
-      await page.waitForTimeout(950);
-
-      const ex2Data = await page.evaluate(() => {
-        const quoteNodes = Array.from(document.querySelectorAll('.quote-node'));
-        const scores = quoteNodes.map((n) => Number(n.getAttribute('data-score')));
-        const sortedAsc = scores.every((s, i) => i === 0 || s >= scores[i - 1]);
-        const replyDots = document.querySelectorAll('.reply-node').length;
-        const haloLabel =
-          document.querySelector('[data-role="inner-halo-label"] text')?.textContent || '';
-        const ledgerNotice =
-          document.getElementById('ledger-notice')?.textContent || '';
-        return {
-          quoteCount: quoteNodes.length,
-          sortedAsc,
-          minScore: scores[0],
-          maxScore: scores[scores.length - 1],
-          replyDots,
-          haloLabel,
-          ledgerNotice,
-          perf: window.__orbitPerf,
-        };
-      });
-
-      const ex2Boxes = await collectVisibleLabelBoxes(page);
-      const ex2Overlaps = checkLabelOverlaps(ex2Boxes);
-
-      summary.example2 = {
-        ...ex2Data,
-        visibleLabels: ex2Boxes.length,
-        labelOverlaps: ex2Overlaps.length,
-        overlapPairs: ex2Overlaps.map((o) => `${o.a} <-> ${o.b}`),
-      };
-
-      if (EXTRA_DIR) {
-        await page.screenshot({ path: path.join(EXTRA_DIR, 'example2-desktop.png') });
+    // Capture screenshots/search.png scrolled to show sticky search/filter toolbar + <mark> highlights in results
+    await page1.click('.filter-btn[data-filter="with-replies"]');
+    await page1.waitForTimeout(200);
+    await page1.evaluate(() => {
+      const sec = document.getElementById('section-quotes');
+      if (sec) {
+        const y = sec.getBoundingClientRect().top + window.scrollY - 125;
+        window.scrollTo(0, Math.max(0, y));
       }
-      await ctx.close();
-    }
+    });
+    await page1.waitForTimeout(260);
+    await page1.screenshot({ path: path.join(OUT_DIR, 'search.png') });
+
+    const bulkWrapVisibleAfterDone = await page1.evaluate(() => {
+      const el = document.getElementById('bulk-progress-wrap');
+      return el ? window.getComputedStyle(el).display !== 'none' : false;
+    });
+
+    // Test sort & filter + URL state reload restoration
+    await page1.selectOption('#sort-select', 'replied');
+    await page1.waitForTimeout(300);
+    const urlBeforeReload = await page1.evaluate(() => window.location.href);
+    const firstQuoteBeforeReload = await page1.evaluate(
+      () => document.querySelector('#quotes-list .quote-entry .post-handle')?.textContent || '',
+    );
+
+    await page1.goto(urlBeforeReload, { waitUntil: 'domcontentloaded' });
+    await waitForThreadLoaded(page1);
+    const restoredState = await page1.evaluate(() => ({
+      query: document.getElementById('search-input')?.value,
+      sort: document.getElementById('sort-select')?.value,
+      filter: document.querySelector('.filter-btn.is-active')?.getAttribute('data-filter'),
+      firstQuote: document.querySelector('#quotes-list .quote-entry .post-handle')?.textContent || '',
+      fromCache: window.__threadline.getState().perf?.fromCache,
+      cacheMs: window.__threadline.getState().perf?.totalMs,
+    }));
+
+    // Keyboard shortcuts check
+    await page1.goto(`${BASE_URL}/?url=${encodeURIComponent(EXAMPLE_1)}`, { waitUntil: 'domcontentloaded' });
+    await waitForThreadLoaded(page1);
+    const cacheHitPerf = await page1.evaluate(() => window.__threadline.getState().perf);
+
+    await page1.keyboard.press('?');
+    const popoverOpened = await page1.evaluate(() => !document.getElementById('shortcuts-popover').hidden);
+    await page1.keyboard.press('Escape');
+    const popoverClosed = await page1.evaluate(() => document.getElementById('shortcuts-popover').hidden);
+    await page1.keyboard.press('j');
+    await page1.keyboard.press('j');
+    const kbFocusedItem = await page1.evaluate(() => document.activeElement?.getAttribute('data-kb-item') || '');
+    await page1.keyboard.press('/');
+    const searchFocused = await page1.evaluate(() => document.activeElement?.id === 'search-input');
+    await page1.keyboard.press('Escape');
+
+    report.example1 = {
+      ...ex1State,
+      initialThreadRequests: initialThreadReqs.length,
+      initialQuotesRequests: initialQuotesReqs.length,
+      divyExpandRequestCount: divyExpandRequests.length,
+      divyReplyItems,
+      divyScrollDelta: Math.abs(scrollAfterExpand - scrollBeforeExpand),
+      divyReexpandRequestCount: divyReexpandRequests.length,
+      sawProgress,
+      allLoadedNoteText,
+      bulkWrapVisibleAfterDone,
+      searchProbe,
+      searchReplyResult,
+      firstQuoteBeforeReload,
+      restoredState,
+      cacheHitPerf,
+    };
+
+    report.keyboard = { popoverOpened, popoverClosed, kbFocusedItem, searchFocused };
+    report.errors.console.push(...net1.consoleErrors);
+    report.errors.page.push(...net1.pageErrors);
+    report.errors.failedRequests.push(...net1.failed);
+    await ctx1.close();
+
+    // ---------------------------------------------------------
+    // 2. Example 2 (Desktop 1440x900) - first paint 20/25, Show all 81/27, Load all replies, desktop.png
+    // ---------------------------------------------------------
+    const ctx2 = await browser.newContext({
+      viewport: { width: 1440, height: 900 },
+      colorScheme: 'light',
+    });
+    const page2 = await ctx2.newPage();
+    const net2 = attachNetworkTracker(page2);
+
+    await page2.goto(`${BASE_URL}/?url=${encodeURIComponent(EXAMPLE_2)}`, { waitUntil: 'domcontentloaded' });
+    await waitForThreadLoaded(page2);
+
+    const ex2InitialThreadReqs = net2.requests.filter((u) => u.includes('getPostThread')).length;
+    const ex2FirstPaint = await page2.evaluate(() => {
+      const st = window.__threadline.getState();
+      const topReplies = document.querySelectorAll('#replies-list > .reply-list > .reply-item').length;
+      const topQuotes = document.querySelectorAll('#quotes-list > .quote-entry').length;
+      const overflow = document.documentElement.scrollWidth > window.innerWidth;
+      return {
+        perf: st.perf,
+        totalDirectLoaded: st.thread.replyTree.replies.length,
+        totalNestedLoaded: st.thread.replyTree.loadedCount - st.thread.replyTree.replies.length,
+        totalQuotes: st.thread.quotes.length,
+        firstPaintReplies: topReplies,
+        firstPaintQuotes: topQuotes,
+        overflow,
+      };
+    });
+
+    // Capture screenshots/desktop.png on Example 2 (rich full dossier view)
+    await page2.evaluate(() => window.scrollTo(0, 0));
+    await page2.waitForTimeout(150);
+    await page2.screenshot({ path: path.join(OUT_DIR, 'desktop.png') });
+
+    // Click "Show all N direct replies" and "Show all N quote posts"
+    const showAllRepliesBtn = page2.locator('#replies-footer .show-all-btn');
+    await showAllRepliesBtn.click();
+    await page2.waitForTimeout(100);
+    const afterShowAllReplies = await page2.evaluate(() => {
+      const items = Array.from(document.querySelectorAll('#replies-list > .reply-list > .reply-item'));
+      // Verify newly revealed replies (index >= 20) have children collapsed
+      const beyond20Expanded = items.slice(20).filter((li) => li.querySelector(':scope > .reply-list-nested')).length;
+      return { count: items.length, beyond20Expanded };
+    });
+
+    const showAllQuotesBtn = page2.locator('#quotes-footer .show-all-btn');
+    await showAllQuotesBtn.click();
+    await page2.waitForTimeout(100);
+    const afterShowAllQuotes = await page2.evaluate(
+      () => document.querySelectorAll('#quotes-list > .quote-entry').length,
+    );
+
+    // Load all replies on Example 2
+    const loadAllEx2 = page2.locator('#load-all-replies-btn');
+    await loadAllEx2.scrollIntoViewIfNeeded();
+    await page2.evaluate(() => window.scrollBy(0, -140));
+    const scrollBeforeBulk = await page2.evaluate(() => window.scrollY);
+    await loadAllEx2.click();
+    await page2.waitForFunction(() => {
+      const note = document.getElementById('all-replies-loaded-note');
+      return note && !note.hidden;
+    }, { timeout: 45_000 });
+    const scrollAfterBulk = await page2.evaluate(() => window.scrollY);
+    const expandedWellsEx2 = await page2.evaluate(
+      () => document.querySelectorAll('#quotes-list .quote-replies-well:not([hidden])').length,
+    );
+
+    // Test reading progress bar moves when scrolled
+    await page2.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight / 2));
+    await page2.waitForTimeout(100);
+    const progressTransform = await page2.evaluate(
+      () => document.querySelector('.reading-progress-desktop [data-progress-fill]')?.style.transform || '',
+    );
+
+    report.example2 = {
+      ...ex2FirstPaint,
+      initialThreadRequests: ex2InitialThreadReqs,
+      afterShowAllReplies,
+      afterShowAllQuotes,
+      expandedWellsEx2,
+      bulkScrollDelta: Math.abs(scrollAfterBulk - scrollBeforeBulk),
+      progressTransform,
+    };
+
+    report.errors.console.push(...net2.consoleErrors);
+    report.errors.page.push(...net2.pageErrors);
+    report.errors.failedRequests.push(...net2.failed);
+    await ctx2.close();
+
+    // ---------------------------------------------------------
+    // 3. Mobile 390x844 (Example 2) - overflow, 44x44 targets, depth 4+, jump strip, mobile.png
+    // ---------------------------------------------------------
+    const ctxMob = await browser.newContext({
+      viewport: { width: 390, height: 844 },
+      isMobile: true,
+      hasTouch: true,
+      colorScheme: 'light',
+    });
+    const pageMob = await ctxMob.newPage();
+    const netMob = attachNetworkTracker(pageMob);
+
+    await pageMob.goto(`${BASE_URL}/?url=${encodeURIComponent(EXAMPLE_2)}`, { waitUntil: 'domcontentloaded' });
+    await waitForThreadLoaded(pageMob);
+
+    // Capture screenshots/mobile.png
+    await pageMob.evaluate(() => window.scrollTo(0, 0));
+    await pageMob.waitForTimeout(150);
+    await pageMob.screenshot({ path: path.join(OUT_DIR, 'mobile.png') });
+
+    // Expand all direct replies to test depth 4+ readability on 390px
+    await pageMob.click('#expand-all-btn');
+    await pageMob.waitForTimeout(150);
+
+    const mobileAudit = await pageMob.evaluate(() => {
+      const overflow = document.documentElement.scrollWidth > window.innerWidth;
+      const scrollWidth = document.documentElement.scrollWidth;
+      const innerWidth = window.innerWidth;
+
+      // Check all visible interactive controls >= 44px height (and >= 44px width for buttons/links except inline prose links)
+      const controls = Array.from(
+        document.querySelectorAll(
+          'button, select, input, .mobile-jump-link',
+        ),
+      ).filter((el) => {
+        const cs = window.getComputedStyle(el);
+        if (cs.display === 'none' || cs.visibility === 'hidden' || el.hidden) return false;
+        const r = el.getBoundingClientRect();
+        return r.width > 0 && r.height > 0;
+      });
+
+      const undersized = controls
+        .map((el) => {
+          const r = el.getBoundingClientRect();
+          return {
+            tag: el.tagName.toLowerCase(),
+            id: el.id || '',
+            cls: el.className || '',
+            text: (el.textContent || '').trim().slice(0, 32),
+            w: Math.round(r.width),
+            h: Math.round(r.height),
+          };
+        })
+        .filter((c) => c.h < 44 || c.w < 44);
+
+      const deepReplies = Array.from(document.querySelectorAll('.reply-item[data-depth]'))
+        .filter((el) => Number(el.getAttribute('data-depth')) >= 4)
+        .map((el) => ({
+          depth: Number(el.getAttribute('data-depth')),
+          width: Math.round(el.getBoundingClientRect().width),
+          hasContext: Boolean(el.querySelector('.reply-context')),
+        }));
+
+      return {
+        overflow,
+        scrollWidth,
+        innerWidth,
+        totalControlsChecked: controls.length,
+        undersized,
+        deepReplyCount: deepReplies.length,
+        minDeepReplyWidth: deepReplies.length ? Math.min(...deepReplies.map((d) => d.width)) : null,
+        depth5HasContext: deepReplies.filter((d) => d.depth >= 5).every((d) => d.hasContext),
+      };
+    });
+
+    // Test mobile jump strip -> Quotes
+    await pageMob.click('.mobile-jump-link[data-jump-target="section-quotes"]');
+    await pageMob.waitForTimeout(250);
+    const mobileJumpQuotesY = await pageMob.evaluate(() => window.scrollY);
+
+    report.mobile = {
+      ...mobileAudit,
+      mobileJumpQuotesY,
+    };
+
+    report.errors.console.push(...netMob.consoleErrors);
+    report.errors.page.push(...netMob.pageErrors);
+    report.errors.failedRequests.push(...netMob.failed);
+    await ctxMob.close();
   } finally {
     await browser.close();
   }
 
-  console.log(JSON.stringify(summary, null, 2));
+  console.log(JSON.stringify(report, null, 2));
 
-  // Hard assertions
   const failures = [];
-  if (!summary.landingNoAutoFetch) failures.push('Landing page auto-fetched or missing hero prefill');
-  if (summary.contrast.light.minorRatio < 2.5) failures.push(`Light minor orbit contrast < 2.5: ${summary.contrast.light.minorRatio}`);
-  if (summary.contrast.light.majorRatio < 2.9) failures.push(`Light major orbit contrast < 2.9: ${summary.contrast.light.majorRatio}`);
-  if (summary.contrast.dark.minorRatio < 2.5) failures.push(`Dark minor orbit contrast < 2.5: ${summary.contrast.dark.minorRatio}`);
-  if (summary.contrast.dark.majorRatio < 2.9) failures.push(`Dark major orbit contrast < 2.9: ${summary.contrast.dark.majorRatio}`);
+  if (report.assets.gzipKB >= 40) failures.push(`Assets gzip too large: ${report.assets.gzipKB} KB`);
+  if (report.errors.console.length) failures.push(`Console errors: ${report.errors.console.join('; ')}`);
+  if (report.errors.page.length) failures.push(`Page errors: ${report.errors.page.join('; ')}`);
+  if (report.errors.failedRequests.length) failures.push(`Failed requests: ${JSON.stringify(report.errors.failedRequests)}`);
+  if (report.example1.initialThreadRequests !== 1) failures.push(`Ex1 initial getPostThread count: ${report.example1.initialThreadRequests}`);
+  if (report.example1.divyExpandRequestCount !== 1) failures.push(`Ex1 divy expand requests: ${report.example1.divyExpandRequestCount}`);
+  if (report.example1.divyReexpandRequestCount !== 0) failures.push(`Ex1 divy re-expand requests: ${report.example1.divyReexpandRequestCount}`);
+  if (report.example1.overflow) failures.push('Ex1 desktop horizontal overflow');
+  if (report.example1.bulkWrapVisibleAfterDone) failures.push('Ex1 bulk progress wrap stayed visible after completion');
+  if (report.example2.initialThreadRequests !== 1) failures.push(`Ex2 initial getPostThread count: ${report.example2.initialThreadRequests}`);
+  if (report.example2.firstPaintReplies !== 20) failures.push(`Ex2 firstPaintReplies=${report.example2.firstPaintReplies}`);
+  if (report.example2.firstPaintQuotes !== 25) failures.push(`Ex2 firstPaintQuotes=${report.example2.firstPaintQuotes}`);
+  if (report.example2.afterShowAllReplies.beyond20Expanded !== 0) failures.push('Ex2 replies beyond 20 had expanded children');
+  if (report.mobile.overflow) failures.push(`Mobile overflow: ${report.mobile.scrollWidth} > ${report.mobile.innerWidth}`);
+  if (report.mobile.undersized.length) failures.push(`Mobile undersized controls: ${JSON.stringify(report.mobile.undersized)}`);
 
-  if (summary.example1.quoteCount < 13) failures.push(`Expected >= 13 quotes in Example 1, got ${summary.example1.quoteCount}`);
-  if (!summary.example1.sortedAsc) failures.push('Example 1 quotes not sorted ascending');
-  if (!summary.example1.centreVisible) failures.push('Example 1 centre post not visible');
-  if (!summary.example1.haloLabel.includes('No direct replies')) failures.push(`Unexpected empty halo label: ${summary.example1.haloLabel}`);
-  if (!summary.example1.mapKeyVisible) failures.push('Desktop map-local key not visible');
-  if (!summary.example1.quietestVisible || !summary.example1.loudestVisible) failures.push('Radial quietest/loudest markers missing');
-  if (!summary.example1.allLabelsHaveTitle) failures.push('Some map labels missing full-handle title');
-  if (summary.example1.effectiveCentreBodyPx < 12) failures.push(`Centre body effective size < 12px: ${summary.example1.effectiveCentreBodyPx}`);
-  if (summary.example1.effectiveCentreCountsPx < 11) failures.push(`Centre counts effective size < 11px: ${summary.example1.effectiveCentreCountsPx}`);
-  if (summary.example1.effectiveScorePx < 11) failures.push(`Score label effective size < 11px: ${summary.example1.effectiveScorePx}`);
-  if (summary.example1.labelOverlaps > 0) failures.push(`Example 1 label overlaps: ${summary.example1.overlapPairs.join(', ')}`);
-  if (summary.example1.clippedLabels.length > 0) failures.push(`Example 1 clipped labels: ${summary.example1.clippedLabels.join(', ')}`);
-  if (summary.example1.keyCollisions.length > 0) failures.push(`Map key collides with labels: ${summary.example1.keyCollisions.join(', ')}`);
-  if (summary.example1.scaleCollisions.length > 0) failures.push(`Radial scale collides with labels: ${summary.example1.scaleCollisions.join(', ')}`);
-  const forbiddenCueHits = ['.ledger-handle', '.ledger-main', '.ledger-row', '.reply-item', '.reply-text'];
-  const hasForbiddenHit = (hits) =>
-    (hits || []).some((h) => forbiddenCueHits.some((bad) => h.includes(bad)));
-
-  if (!summary.example1.ledgerHasScrollCue) failures.push('Desktop ledger missing bottom scroll cue');
-  if (hasForbiddenHit(summary.example1.ledgerCueHits)) {
-    failures.push(`Ledger scroll cue overlaps content: ${summary.example1.ledgerCueHits.join(', ')}`);
-  }
-  if (
-    summary.example1.ledgerWrapRect &&
-    summary.example1.ledgerCueRect &&
-    summary.example1.ledgerWrapRect.bottom > summary.example1.ledgerCueRect.top + 0.5
-  ) {
-    failures.push(
-      `Ledger list wrap (${summary.example1.ledgerWrapRect.bottom}) overlaps scroll cue (${summary.example1.ledgerCueRect.top})`,
-    );
-  }
-  if (!/\d+ quote posts?/.test(summary.example1.statusText) || /quote orbit/i.test(summary.example1.statusText)) {
-    failures.push(`Status readout copy mismatch: ${summary.example1.statusText}`);
-  }
-  if (summary.example1.ledgerHeadingText !== 'Quote posts by engagement') {
-    failures.push(`Ledger heading copy mismatch: ${summary.example1.ledgerHeadingText}`);
-  }
-  if (!summary.example1.legendText.includes('Outer rings: quote posts, quietest to loudest')) {
-    failures.push(`Ledger legend copy mismatch: ${summary.example1.legendText}`);
-  }
-  if (!summary.example1.stageKeyText.includes('Outer rings: quote posts, quietest to loudest')) {
-    failures.push(`Stage map key copy mismatch: ${summary.example1.stageKeyText}`);
-  }
-
-  if (summary.example1Cache.cacheRenderMs > 300) failures.push(`Cache render exceeded 300ms: ${summary.example1Cache.cacheRenderMs}ms`);
-
-  if (!summary.inspector.headerBadge.includes('@divy.zone') || !summary.inspector.headerBadge.startsWith('Orbit ')) {
-    failures.push(`Inspector header missing Orbit rank or handle: ${summary.inspector.headerBadge}`);
-  }
-  if (!summary.inspector.breakdownCells.includes('1 reply')) failures.push(`Inspector pluralisation defect: ${summary.inspector.breakdownCells.join(', ')}`);
-  if (!summary.inspector.repliesHeading.includes('1 direct')) failures.push(`Inspector heading missing direct count: ${summary.inspector.repliesHeading}`);
-  if (summary.inspector.nestedIndentPx < 20) failures.push(`Nested reply indent < 20px: ${summary.inspector.nestedIndentPx}px`);
-  if (!summary.inspector.hasScrollCueAtTop) failures.push('Inspector missing bottom scroll cue when scrollable');
-  if (hasForbiddenHit(summary.inspector.cueHits)) {
-    failures.push(`Inspector scroll cue overlaps content: ${summary.inspector.cueHits.join(', ')}`);
-  }
-  if (
-    summary.inspector.bodyRect &&
-    summary.inspector.cueRect &&
-    summary.inspector.bodyRect.bottom > summary.inspector.cueRect.top + 0.5
-  ) {
-    failures.push(
-      `Inspector body (${summary.inspector.bodyRect.bottom}) overlaps scroll cue (${summary.inspector.cueRect.top})`,
-    );
-  }
-  if (summary.inspector.hasScrollCueAtBottom) failures.push('Inspector scroll cue remained visible at bottom');
-  if (!summary.inspector.lastReplyFootVisible) failures.push('Last reply action row not reachable at bottom of inspector');
-
-  if (summary.mobileExample1.scrollWidth !== 390 || summary.mobileExample1.clientWidth !== 390) {
-    failures.push(`Mobile Example 1 overflow: ${summary.mobileExample1.scrollWidth} / ${summary.mobileExample1.clientWidth}`);
-  }
-  if (summary.mobileExample1.visibleLabels > 0) failures.push(`Mobile still shows ${summary.mobileExample1.visibleLabels} quote labels`);
-  if (summary.mobileExample1.haloLabelVisible) failures.push('Mobile still shows inner halo text');
-  if (summary.mobileExample1.centreCardVisible) failures.push('Mobile still renders .centre-card microtype');
-  if (summary.mobileExample1.svgTextCount > 0) failures.push(`Mobile SVG still contains ${summary.mobileExample1.svgTextCount} <text> elements`);
-  if (summary.mobileExample1.svgForeignObjectCount > 0) failures.push(`Mobile SVG still contains ${summary.mobileExample1.svgForeignObjectCount} <foreignObject> elements`);
-  if (!summary.mobileExample1.markerRect || summary.mobileExample1.markerRect.width < 12 || summary.mobileExample1.markerRect.width > 16) {
-    failures.push(`Mobile screen-space centre marker missing or wrong size: ${JSON.stringify(summary.mobileExample1.markerRect)}`);
-  }
-  if (
-    summary.mobileExample1.markerRect &&
-    (Math.abs(summary.mobileExample1.markerRect.centerOffsetX) > 1.5 ||
-      Math.abs(summary.mobileExample1.markerRect.centerOffsetY) > 1.5)
-  ) {
-    failures.push(`Mobile centre marker off-centre: ${JSON.stringify(summary.mobileExample1.markerRect)}`);
-  }
-  if (summary.mobileExample1.mapControlsVisible) failures.push('Mobile still shows map zoom/fit controls');
-  if (!summary.mobileExample1.captionVisible || !summary.mobileExample1.captionText.includes('original post is at the centre')) {
-    failures.push(`Mobile overview caption missing or incomplete: ${summary.mobileExample1.captionText}`);
-  }
-  if (summary.mobileExample1.svgInteractiveCount > 0) failures.push(`Mobile SVG still has ${summary.mobileExample1.svgInteractiveCount} interactive targets`);
-  if (summary.mobileExample1.undersizedControls.length > 0) {
-    failures.push(`Mobile controls < 44px: ${JSON.stringify(summary.mobileExample1.undersizedControls)}`);
-  }
-  if (!summary.mobileExample1.ledgerReached) failures.push('Mobile quotes summary anchor did not reach ledger');
-
-  if (summary.mobileExample2.scrollWidth !== 390 || summary.mobileExample2.clientWidth !== 390) {
-    failures.push(`Mobile Example 2 overflow: ${summary.mobileExample2.scrollWidth} / ${summary.mobileExample2.clientWidth}`);
-  }
-  if (!summary.mobileExample2.summaryRepliesText.includes('81 direct replies')) {
-    failures.push(`Mobile Example 2 unexpected summary replies text: ${summary.mobileExample2.summaryRepliesText}`);
-  }
-  if (summary.mobileExample2.centreInsp.replyItems < 20) {
-    failures.push(`Mobile Example 2 centre inspector missing reply tree (${summary.mobileExample2.centreInsp.replyItems} items)`);
-  }
-
-  if (summary.example2.replyDots < 20) failures.push(`Expected populated inner halo in Example 2, got ${summary.example2.replyDots} reply dots`);
-  if (!summary.example2.sortedAsc) failures.push('Example 2 quotes not sorted ascending');
-  if (summary.example2.labelOverlaps > 0) failures.push(`Example 2 label overlaps: ${summary.example2.overlapPairs.join(', ')}`);
-  if (summary.consoleErrors.length > 0) failures.push(`Console errors: ${summary.consoleErrors.join('; ')}`);
-  if (summary.pageErrors.length > 0) failures.push(`Page errors: ${summary.pageErrors.join('; ')}`);
-  if (summary.failedRequests.length > 0) failures.push(`Failed requests: ${summary.failedRequests.join('; ')}`);
-
-  if (failures.length > 0) {
-    console.error('\nVerification failed:\n- ' + failures.join('\n- '));
-    process.exit(1);
+  if (failures.length) {
+    console.error('\nVerification failures:\n - ' + failures.join('\n - '));
+    process.exitCode = 1;
   }
 }
 

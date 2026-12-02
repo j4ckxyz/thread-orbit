@@ -3,272 +3,296 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Orbit — Bluesky thread cartography</title>
-  <meta name="description" content="Map any Bluesky post as concentric orbits: direct replies at the centre, quote posts ringed outward by engagement.">
-  <meta name="color-scheme" content="light dark">
-  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none'%3E%3Ccircle cx='12' cy='12' r='10' stroke='%231b5aa6' stroke-width='1.5' stroke-opacity='.45'/%3E%3Ccircle cx='12' cy='12' r='6.2' stroke='%231b5aa6' stroke-width='1.5'/%3E%3Ccircle cx='12' cy='12' r='2.3' fill='%23132030'/%3E%3Ccircle cx='17.8' cy='7.4' r='2' fill='%239e4b1e'/%3E%3C/svg%3E">
+  <title>Threadline: Bluesky thread reader</title>
+  <meta name="description" content="Read any Bluesky thread in full: original post, direct replies, nested threads, quote posts, and inline quote replies in one calm document.">
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='2' fill='%23eef1ee'/%3E%3Crect x='3.5' y='2.5' width='3' height='11' fill='%231d6652'/%3E%3Crect x='9.5' y='2.5' width='3' height='11' fill='%238c4b1c'/%3E%3C/svg%3E">
   <link rel="preconnect" href="https://public.api.bsky.app" crossorigin>
   <link rel="preconnect" href="https://cdn.bsky.app" crossorigin>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible+Next:wght@400;500;600;700&family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,600;12..96,700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=Literata:ital,opsz,wght@0,7..72,400..600;1,7..72,400..500&display=swap">
   <link rel="stylesheet" href="styles.css">
+  <script>
+    (function () {
+      try {
+        var saved = localStorage.getItem('threadline:theme');
+        if (saved === 'light' || saved === 'dark') {
+          document.documentElement.setAttribute('data-theme', saved);
+        }
+      } catch (e) {}
+    })();
+  </script>
 </head>
 <body>
-  <a class="skip-link" href="#orbit-stage">Skip to orbit map</a>
+  <a class="skip-link" href="#reading-column">Skip to thread</a>
 
-  <header class="topbar" role="banner">
-    <div class="brand">
-      <svg class="brand-mark" width="24" height="24" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-        <circle cx="12" cy="12" r="10" stroke="currentColor" stroke-width="1.25" stroke-opacity="0.35"/>
-        <circle cx="12" cy="12" r="6.5" stroke="currentColor" stroke-width="1.25" stroke-opacity="0.65"/>
-        <circle cx="12" cy="12" r="2.2" fill="currentColor"/>
-        <circle cx="17.8" cy="7.4" r="1.9" fill="var(--accent-primary)"/>
-        <circle cx="6.2" cy="15.2" r="1.5" fill="var(--accent-reply)"/>
-      </svg>
-      <a class="brand-name" href="./" aria-label="Orbit home">Orbit</a>
-    </div>
+  <header class="topbar" id="topbar">
+    <div class="topbar-inner">
+      <div class="topbar-brand-row">
+        <a href="./" class="wordmark" id="wordmark-link">
+          <span class="wordmark-mark" aria-hidden="true"></span>
+          <span>Threadline</span>
+        </a>
+        <div class="topbar-actions topbar-actions-mobile">
+          <button type="button" class="icon-btn" id="theme-toggle-mobile" aria-label="Switch colour theme">
+            <svg class="icon-sun" width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <circle cx="8" cy="8" r="3" stroke="currentColor" stroke-width="1.4"/>
+              <path d="M8 1.5v1.6M8 12.9v1.6M1.5 8h1.6M12.9 8h1.6M3.4 3.4l1.1 1.1M11.5 11.5l1.1 1.1M12.6 3.4l-1.1 1.1M4.5 11.5l-1.1 1.1" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
+            </svg>
+            <svg class="icon-moon" width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <path d="M13.2 9.8A5.6 5.6 0 0 1 6.2 2.8a5.6 5.6 0 1 0 7 7Z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/>
+            </svg>
+          </button>
+          <button type="button" class="icon-btn" id="shortcuts-btn-mobile" aria-label="Keyboard shortcuts" aria-expanded="false" aria-controls="shortcuts-popover">?</button>
+        </div>
+      </div>
 
-    <form id="thread-form" class="url-form" novalidate>
-      <div class="input-shell">
-        <label class="sr-only" for="post-url-input">Bluesky post URL or at:// URI</label>
+      <form class="url-form" id="url-form" novalidate>
+        <label for="url-input" class="sr-only">Bluesky post URL or at:// URI</label>
         <input
-          id="post-url-input"
+          id="url-input"
+          class="url-input"
+          type="url"
           name="url"
-          type="text"
-          inputmode="url"
           autocomplete="off"
           spellcheck="false"
-          placeholder="https://bsky.app/profile/handle/post/rkey or at://did:..."
-          aria-describedby="url-error"
+          placeholder="Paste a bsky.app post URL or at:// URI"
         >
-        <button id="clear-input-btn" class="icon-btn input-clear" type="button" aria-label="Clear URL" hidden>
-          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-            <path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+        <button type="submit" class="primary-btn" id="load-btn">Load</button>
+      </form>
+
+      <div class="topbar-actions topbar-actions-desktop">
+        <button type="button" class="icon-btn" id="theme-toggle" aria-label="Switch colour theme">
+          <svg class="icon-sun" width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <circle cx="8" cy="8" r="3" stroke="currentColor" stroke-width="1.4"/>
+            <path d="M8 1.5v1.6M8 12.9v1.6M1.5 8h1.6M12.9 8h1.6M3.4 3.4l1.1 1.1M11.5 11.5l1.1 1.1M12.6 3.4l-1.1 1.1M4.5 11.5l-1.1 1.1" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
+          </svg>
+          <svg class="icon-moon" width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <path d="M13.2 9.8A5.6 5.6 0 0 1 6.2 2.8a5.6 5.6 0 1 0 7 7Z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/>
           </svg>
         </button>
+        <button type="button" class="icon-btn" id="shortcuts-btn" aria-label="Keyboard shortcuts" aria-expanded="false" aria-controls="shortcuts-popover">?</button>
       </div>
-      <button id="load-btn" class="btn-primary" type="submit">Map thread</button>
-      <p id="url-error" class="form-error" role="alert" hidden></p>
-    </form>
-
-    <div class="topbar-actions">
-      <button id="example-hero-btn" class="btn-chip" type="button" title="Load Atmosphere Groups launch post">
-        Try the example
-      </button>
-      <button id="theme-btn" class="icon-btn theme-btn" type="button" aria-label="Switch colour theme (currently automatic)" title="Colour theme: Automatic">
-        <svg id="theme-icon-auto" width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-          <circle cx="8" cy="8" r="5.5" stroke="currentColor" stroke-width="1.4"/>
-          <path d="M8 2.5a5.5 5.5 0 0 1 0 11V2.5z" fill="currentColor"/>
-        </svg>
-        <svg id="theme-icon-light" width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true" hidden>
-          <circle cx="8" cy="8" r="3" stroke="currentColor" stroke-width="1.4"/>
-          <path d="M8 1.5v1.6M8 12.9v1.6M1.5 8h1.6M12.9 8h1.6M3.4 3.4l1.1 1.1M11.5 11.5l1.1 1.1M12.6 3.4l-1.1 1.1M4.5 11.5l-1.1 1.1" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
-        </svg>
-        <svg id="theme-icon-dark" width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true" hidden>
-          <path d="M13.2 9.8A5.5 5.5 0 0 1 6.2 2.8a5.5 5.5 0 1 0 7 7z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/>
-        </svg>
-      </button>
+    </div>
+    <div class="reading-progress reading-progress-desktop" aria-hidden="true">
+      <div class="reading-progress-fill" data-progress-fill></div>
     </div>
   </header>
 
-  <div id="error-banner" class="error-banner" role="alert" hidden>
-    <span id="error-banner-text"></span>
-    <button id="retry-btn" class="btn-secondary btn-small" type="button">Retry</button>
+  <nav class="mobile-jump-strip" id="mobile-jump-strip" aria-label="Jump to section" hidden>
+    <div class="mobile-jump-inner">
+      <a class="mobile-jump-link" href="#section-original" data-jump-target="section-original">Original</a>
+      <a class="mobile-jump-link" href="#section-replies" data-jump-target="section-replies">
+        <span>Replies</span>
+        <span class="jump-count" id="mobile-replies-count"></span>
+      </a>
+      <a class="mobile-jump-link" href="#section-quotes" data-jump-target="section-quotes">
+        <span>Quotes</span>
+        <span class="jump-count" id="mobile-quotes-count"></span>
+      </a>
+    </div>
+    <div class="reading-progress reading-progress-mobile" aria-hidden="true">
+      <div class="reading-progress-fill" data-progress-fill></div>
+    </div>
+  </nav>
+
+  <div class="status-region" id="status-region" aria-live="polite" hidden>
+    <div class="status-inner">
+      <p class="status-text" id="status-text"></p>
+      <div class="status-actions" id="status-actions"></div>
+    </div>
   </div>
 
-  <div class="workspace" id="workspace">
-    <div class="stage-column">
-      <main id="orbit-stage" class="orbit-stage" aria-label="Thread orbit map">
-        <div id="landing-overlay" class="landing-overlay">
-          <div class="landing-plate">
-            <h1 class="landing-title">Map a Bluesky thread as an orbit</h1>
-            <p class="landing-desc">
-              The original post sits at the centre, surrounded by its direct replies. Every quote post takes its own outer ring, ordered from quietest to most engaged, carrying its own replies as moons.
-            </p>
-            <div class="landing-actions">
-              <button id="landing-example-1" class="btn-primary" type="button">Try the example</button>
-              <button id="landing-example-2" class="btn-secondary" type="button">Load example with replies</button>
-            </div>
-            <p class="landing-note">
-              Reads directly from Bluesky's public API in your browser. No account or key required.
-            </p>
-          </div>
-        </div>
-
-        <aside id="stage-map-key" class="stage-map-key" aria-label="Orbit map key" hidden>
-          <div class="stage-key-line">
-            <span class="legend-swatch swatch-reply" aria-hidden="true"></span>
-            <span>Inner halo: direct replies</span>
-          </div>
-          <div class="stage-key-line">
-            <span class="legend-swatch swatch-quote" aria-hidden="true"></span>
-            <span>Outer rings: quote posts, quietest to loudest</span>
-          </div>
-          <div class="stage-key-note">Number on each label is engagement score</div>
-        </aside>
-
-        <svg
-          id="orbit-svg"
-          class="orbit-svg"
-          role="application"
-          aria-label="Concentric orbit map of Bluesky replies and quote posts"
-          tabindex="0"
-        >
-          <defs id="orbit-defs"></defs>
-          <g id="orbit-viewport">
-            <g id="layer-reticle"></g>
-            <g id="layer-rings"></g>
-            <g id="layer-replies"></g>
-            <g id="layer-moons"></g>
-            <g id="layer-quotes"></g>
-            <g id="layer-labels"></g>
-            <g id="layer-centre"></g>
-          </g>
-        </svg>
-
-        <div id="mobile-centre-marker" class="mobile-centre-marker" aria-hidden="true" hidden></div>
-
-        <div id="map-tooltip" class="map-tooltip" role="tooltip" hidden></div>
-
-        <div class="stage-hud-bottom">
-          <div id="status-readout" class="status-readout" aria-live="polite" hidden></div>
-          <div class="map-controls" role="group" aria-label="Map zoom and view controls">
-            <button id="zoom-out-btn" class="icon-btn" type="button" aria-label="Zoom out" title="Zoom out (-)">
-              <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-                <path d="M3.5 8h9" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
-              </svg>
-            </button>
-            <button id="zoom-in-btn" class="icon-btn" type="button" aria-label="Zoom in" title="Zoom in (+)">
-              <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-                <path d="M8 3.5v9M3.5 8h9" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
-              </svg>
-            </button>
-            <button id="fit-btn" class="btn-fit" type="button" title="Fit whole orbit map (0)">Fit</button>
-          </div>
-        </div>
-      </main>
-      <p id="mobile-map-caption" class="mobile-map-caption" hidden>
-        Overview only. The original post is at the centre; each ring is a quote post, quietest nearest the centre.
+  <section class="landing-state" id="landing-state" aria-labelledby="landing-heading">
+    <div class="landing-inner">
+      <h1 id="landing-heading" class="landing-title">Read a Bluesky thread in one calm document</h1>
+      <p class="landing-lead">
+        Paste any public Bluesky post URL above to read the original post, direct replies, nested conversations, quote posts, and inline quote replies without leaving the page.
       </p>
-    </div>
-
-    <aside class="side-rail" id="side-rail" aria-label="Ranked quote ledger and post inspector">
-      <div id="mobile-thread-summary" class="mobile-thread-summary" aria-label="Thread summary" hidden>
-        <button id="mobile-replies-btn" class="summary-tile summary-tile-replies" type="button">
-          <span class="summary-tile-top">
-            <span class="legend-swatch swatch-reply" aria-hidden="true"></span>
-            <span id="mobile-replies-count" class="summary-tile-value">0 direct replies</span>
-          </span>
-          <span id="mobile-replies-sub" class="summary-tile-sub">Open original post</span>
-        </button>
-        <a id="mobile-quotes-link" class="summary-tile summary-tile-quotes" href="#ledger-heading">
-          <span class="summary-tile-top">
-            <span class="legend-swatch swatch-quote" aria-hidden="true"></span>
-            <span id="mobile-quotes-count" class="summary-tile-value">0 quote posts</span>
-          </span>
-          <span class="summary-tile-sub">Jump to list</span>
-        </a>
-      </div>
-
-      <section id="ledger-panel" class="ledger-panel" aria-labelledby="ledger-heading">
-        <div class="ledger-header">
-          <div class="ledger-title-row">
-            <h2 id="ledger-heading" class="panel-heading">Quote posts by engagement</h2>
-            <span id="ledger-count" class="ledger-count"></span>
-          </div>
-          <p id="ledger-notice" class="ledger-notice" hidden></p>
-          <button id="ledger-top-btn" class="ledger-top-shortcut" type="button" hidden>
-            <span class="ledger-top-kicker">Most engaged</span>
-            <span id="ledger-top-handle" class="ledger-top-handle"></span>
-            <span id="ledger-top-score" class="ledger-top-score"></span>
+      <div class="landing-examples">
+        <p class="landing-examples-label">Open an example thread</p>
+        <div class="landing-example-list">
+          <button type="button" class="example-item" id="example-btn-1">
+            <span class="example-title">Atmosphere Groups announcement</span>
+            <span class="example-desc">A quote-led discussion with zero direct replies and active quote sub-threads.</span>
+          </button>
+          <button type="button" class="example-item" id="example-btn-2">
+            <span class="example-title">Bluesky protocol thread</span>
+            <span class="example-desc">A large thread with 81 direct replies, deep nested chains, and 27 quote posts.</span>
           </button>
         </div>
+      </div>
+      <p class="landing-note">
+        Loads directly in your browser from the Bluesky public API. No sign-in, no backend, no tracking.
+      </p>
+    </div>
+  </section>
 
-        <div id="ledger-col-head" class="ledger-col-head" aria-hidden="true" hidden>
-          <span>Ring</span>
-          <span>Quote post</span>
-          <span>Score</span>
-        </div>
+  <div class="workspace" id="workspace" hidden>
+    <aside class="contents-rail" id="contents-rail" aria-label="Contents">
+      <div class="contents-rail-inner">
+        <p class="rail-heading">Contents</p>
+        <nav aria-label="Thread sections">
+          <ul class="rail-nav-list">
+            <li>
+              <a class="rail-link is-active" href="#section-original" data-section-link="section-original">
+                <span>Original post</span>
+              </a>
+            </li>
+            <li>
+              <a class="rail-link" href="#section-summary" data-section-link="section-summary">
+                <span>Discussion summary</span>
+              </a>
+            </li>
+            <li>
+              <a class="rail-link rail-link-replies" href="#section-replies" data-section-link="section-replies">
+                <span>Direct replies</span>
+                <span class="rail-count" id="rail-replies-count">0</span>
+              </a>
+            </li>
+            <li>
+              <a class="rail-link rail-link-quotes" href="#section-quotes" data-section-link="section-quotes">
+                <span>Quote posts</span>
+                <span class="rail-count" id="rail-quotes-count">0</span>
+              </a>
+            </li>
+          </ul>
+        </nav>
 
-        <div id="ledger-scroll-shell" class="scroll-shell ledger-scroll-shell">
-          <div id="ledger-list-wrap" class="ledger-list-wrap">
-            <ol id="ledger-list" class="ledger-list"></ol>
-            <div id="ledger-empty" class="ledger-empty">
-              Paste a Bluesky post URL above or open the example to list its quote posts from innermost to outermost.
-            </div>
-          </div>
-          <div class="scroll-fade-cue" aria-hidden="true">
-            <span class="scroll-cue-label">More below</span>
-            <svg class="scroll-cue-chevron" width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-              <path d="M4 6l4 4 4-4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
-            </svg>
-          </div>
+        <div class="rail-notable" id="rail-notable" hidden>
+          <p class="rail-heading">Notable quotes</p>
+          <ul class="rail-notable-list" id="rail-notable-list"></ul>
         </div>
-
-        <footer class="legend-block" aria-label="Orbit legend and engagement formula">
-          <div class="legend-keys">
-            <span class="legend-item">
-              <span class="legend-swatch swatch-reply" aria-hidden="true"></span>
-              Inner halo: direct replies
-            </span>
-            <span class="legend-item">
-              <span class="legend-swatch swatch-quote" aria-hidden="true"></span>
-              Outer rings: quote posts, quietest to loudest
-            </span>
-          </div>
-          <p class="legend-formula">
-            Score = likes + 2&times;reposts + 3&times;replies + 2&times;quotes. Ring radius follows rank order so no single viral post compresses the rest.
-          </p>
-        </footer>
-      </section>
-
-      <section id="inspector-panel" class="inspector-panel" aria-label="Post inspector" hidden>
-        <div class="inspector-header">
-          <div class="inspector-header-bar">
-            <button id="inspector-back-btn" class="btn-back" type="button">
-              <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-                <path d="M10 3.5L5.5 8 10 12.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
-              </svg>
-              <span id="inspector-back-label">Back to ledger</span>
-            </button>
-            <div class="inspector-nav">
-              <button id="inspector-prev-btn" class="icon-btn" type="button" aria-label="Previous quote post" title="Previous quote post (Left arrow)">
-                <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-                  <path d="M10 3.5L5.5 8 10 12.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
-                </svg>
-              </button>
-              <button id="inspector-next-btn" class="icon-btn" type="button" aria-label="Next quote post" title="Next quote post (Right arrow)">
-                <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-                  <path d="M6 3.5L10.5 8 6 12.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
-                </svg>
-              </button>
-              <button id="inspector-close-btn" class="icon-btn" type="button" aria-label="Close inspector" title="Close (Escape)">
-                <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-                  <path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
-                </svg>
-              </button>
-            </div>
-          </div>
-          <div id="inspector-selection-bar" class="inspector-selection-bar" hidden>
-            <span class="inspector-orbit-swatch" aria-hidden="true"></span>
-            <span id="inspector-rank-badge" class="inspector-rank"></span>
-          </div>
-        </div>
-        <div id="inspector-body-wrap" class="scroll-shell inspector-body-wrap">
-          <div id="inspector-body" class="inspector-body"></div>
-          <div class="scroll-fade-cue" aria-hidden="true">
-            <span class="scroll-cue-label">Scroll for more</span>
-            <svg class="scroll-cue-chevron" width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-              <path d="M4 6l4 4 4-4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
-            </svg>
-          </div>
-        </div>
-      </section>
+      </div>
     </aside>
+
+    <main class="reading-column" id="reading-column">
+      <article class="root-post" id="section-original" tabindex="-1" aria-label="Original post">
+        <div id="root-post-body"></div>
+      </article>
+
+      <section class="summary-band" id="section-summary" aria-labelledby="summary-heading">
+        <h2 id="summary-heading" class="section-label" tabindex="-1">Discussion summary</h2>
+        <div id="summary-content"></div>
+      </section>
+
+      <div class="discussion-toolbar" id="discussion-toolbar" role="region" aria-label="Search, sort, and filter">
+        <div class="toolbar-controls">
+          <div class="search-field">
+            <label for="search-input" class="sr-only">Search posts, display names, or handles</label>
+            <svg class="search-icon" width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <circle cx="7" cy="7" r="4.6" stroke="currentColor" stroke-width="1.4"/>
+              <path d="m10.5 10.5 3.2 3.2" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
+            </svg>
+            <input
+              id="search-input"
+              class="search-input"
+              type="search"
+              placeholder="Search text or @handle"
+              autocomplete="off"
+              spellcheck="false"
+            >
+            <button type="button" class="search-clear-btn" id="search-clear-btn" aria-label="Clear search" hidden>Clear</button>
+          </div>
+
+          <div class="toolbar-sort-filter">
+            <label class="sort-wrap">
+              <span class="sort-label">Sort</span>
+              <select id="sort-select" class="sort-select" aria-label="Sort order">
+                <option value="engaged">Most engaged</option>
+                <option value="replied">Most replied</option>
+                <option value="oldest">Oldest</option>
+                <option value="newest">Newest</option>
+              </select>
+            </label>
+
+            <div class="filter-group" role="group" aria-label="Filter by replies">
+              <button type="button" class="filter-btn is-active" data-filter="all" aria-pressed="true">All</button>
+              <button type="button" class="filter-btn" data-filter="with-replies" aria-pressed="false">With replies</button>
+              <button type="button" class="filter-btn" data-filter="without-replies" aria-pressed="false">Without replies</button>
+            </div>
+          </div>
+        </div>
+
+        <p class="toolbar-status" id="toolbar-status" aria-live="polite"></p>
+      </div>
+
+      <section class="thread-section" id="section-replies" aria-labelledby="replies-heading">
+        <header class="section-header section-header-replies">
+          <div class="section-title-group">
+            <span class="section-rule section-rule-replies" aria-hidden="true"></span>
+            <h2 id="replies-heading" class="section-heading" tabindex="-1">Direct replies</h2>
+            <span class="section-count" id="replies-heading-count"></span>
+          </div>
+          <div class="section-actions" id="replies-section-actions">
+            <button type="button" class="text-action-btn" id="collapse-all-btn" hidden>Collapse all</button>
+            <button type="button" class="text-action-btn" id="expand-all-btn" hidden>Expand all</button>
+          </div>
+        </header>
+        <div id="replies-list" class="replies-list"></div>
+        <div id="replies-footer" class="section-footer"></div>
+      </section>
+
+      <section class="thread-section" id="section-quotes" aria-labelledby="quotes-heading">
+        <header class="section-header section-header-quotes">
+          <div class="section-title-group">
+            <span class="section-rule section-rule-quotes" aria-hidden="true"></span>
+            <h2 id="quotes-heading" class="section-heading" tabindex="-1">Quote posts</h2>
+            <span class="section-count" id="quotes-heading-count"></span>
+          </div>
+          <div class="section-actions" id="quotes-section-actions">
+            <button type="button" class="text-action-btn" id="load-all-replies-btn" hidden>Load all replies</button>
+            <span class="bulk-progress-wrap" id="bulk-progress-wrap" hidden>
+              <span class="bulk-progress-text" id="bulk-progress-text" aria-live="polite"></span>
+              <button type="button" class="text-action-btn" id="bulk-cancel-btn">Cancel</button>
+            </span>
+            <span class="quiet-done-note" id="all-replies-loaded-note" hidden>All quote replies loaded</span>
+          </div>
+        </header>
+        <div id="quotes-notice" class="section-notice" hidden></div>
+        <ol id="quotes-list" class="quotes-list"></ol>
+        <div id="quotes-footer" class="section-footer"></div>
+      </section>
+    </main>
   </div>
 
-  <div id="mobile-sheet-backdrop" class="sheet-backdrop" hidden></div>
+  <div class="shortcuts-popover" id="shortcuts-popover" role="dialog" aria-labelledby="shortcuts-title" hidden>
+    <div class="shortcuts-head">
+      <h2 id="shortcuts-title" class="shortcuts-title">Keyboard shortcuts</h2>
+      <button type="button" class="text-action-btn" id="shortcuts-close-btn">Close</button>
+    </div>
+    <dl class="shortcuts-list">
+      <div class="shortcut-row">
+        <dt><kbd>j</kbd> / <kbd>k</kbd></dt>
+        <dd>Next or previous top-level post</dd>
+      </div>
+      <div class="shortcut-row">
+        <dt><kbd>Enter</kbd></dt>
+        <dd>Toggle replies on focused post</dd>
+      </div>
+      <div class="shortcut-row">
+        <dt><kbd>o</kbd></dt>
+        <dd>Open focused post on Bluesky</dd>
+      </div>
+      <div class="shortcut-row">
+        <dt><kbd>/</kbd></dt>
+        <dd>Focus search</dd>
+      </div>
+      <div class="shortcut-row">
+        <dt><kbd>c</kbd> / <kbd>e</kbd></dt>
+        <dd>Collapse or expand loaded direct reply branches</dd>
+      </div>
+      <div class="shortcut-row">
+        <dt><kbd>Esc</kbd></dt>
+        <dd>Clear search, close popover, or clear focus</dd>
+      </div>
+      <div class="shortcut-row">
+        <dt><kbd>?</kbd></dt>
+        <dd>Toggle this shortcuts reference</dd>
+      </div>
+    </dl>
+  </div>
+
   <script type="module" src="js/app.js"></script>
 </body>
 </html>

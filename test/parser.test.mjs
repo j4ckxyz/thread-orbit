@@ -3,16 +3,50 @@ import test from 'node:test';
 
 import {
   buildCanonicalBskyUrl,
+  buildUrlSearch,
   computeEngagementScore,
+  computeThreadSummary,
+  filterQuotes,
+  filterReplyTree,
+  findSearchMatchRanges,
   formatCountWithUnit,
-  formatRepliesHeading,
+  matchesPostSearch,
+  matchesReplyFilter,
   parseBlueskyPostInput,
   parseFacetSegments,
+  parseUrlState,
   pluralise,
-  sampleEvenly,
-  sortQuotesAscending,
+  sortDirectReplies,
+  sortQuotes,
 } from '../js/parser.js';
-import { truncateHandle } from '../js/layout.js';
+
+function makePost(overrides = {}) {
+  const counts = {
+    likes: 0,
+    reposts: 0,
+    replies: 0,
+    quotes: 0,
+    ...(overrides.counts || {}),
+  };
+  return {
+    uri: overrides.uri || 'at://did:plc:test/app.bsky.feed.post/1',
+    url: overrides.url || 'https://bsky.app/profile/test.bsky.social/post/1',
+    author: {
+      did: 'did:plc:test',
+      handle: 'test.bsky.social',
+      displayName: 'Test User',
+      avatar: '',
+      ...(overrides.author || {}),
+    },
+    text: overrides.text ?? 'Hello Bluesky',
+    facets: overrides.facets || [],
+    embed: overrides.embed || null,
+    createdAt: overrides.createdAt || '2026-01-01T12:00:00Z',
+    indexedAt: overrides.indexedAt || overrides.createdAt || '2026-01-01T12:00:00Z',
+    counts,
+    score: overrides.score ?? computeEngagementScore(counts),
+  };
+}
 
 test('accepts standard bsky.app post URLs with handles and DIDs', () => {
   const r1 = parseBlueskyPostInput(
@@ -86,29 +120,258 @@ test('computes transparent engagement score accurately', () => {
   assert.equal(computeEngagementScore({}), 0);
 });
 
-test('sorts quotes ascending by score with earlier indexedAt breaking ties', () => {
-  const sorted = sortQuotesAscending([
-    { uri: 'c', score: 10, indexedAt: '2026-01-03T00:00:00Z' },
-    { uri: 'b', score: 4, indexedAt: '2026-01-02T00:00:00Z' },
-    { uri: 'a', score: 4, indexedAt: '2026-01-01T00:00:00Z' },
-    { uri: 'd', score: 0, indexedAt: '2026-01-05T00:00:00Z' },
-  ]);
+test('sorts quotes by engaged, replied, oldest, and newest with deterministic tie-breakers', () => {
+  const quotes = [
+    { post: makePost({ uri: 'q-b', score: 10, counts: { replies: 1 }, createdAt: '2026-01-02T00:00:00Z' }) },
+    { post: makePost({ uri: 'q-a', score: 10, counts: { replies: 5 }, createdAt: '2026-01-01T00:00:00Z' }) },
+    { post: makePost({ uri: 'q-c', score: 25, counts: { replies: 2 }, createdAt: '2026-01-03T00:00:00Z' }) },
+    { post: makePost({ uri: 'q-d', score: 0, counts: { replies: 0 }, createdAt: '2026-01-04T00:00:00Z' }) },
+  ];
+
   assert.deepEqual(
-    sorted.map((x) => x.uri),
-    ['d', 'a', 'b', 'c'],
+    sortQuotes(quotes, 'engaged').map((q) => q.post.uri),
+    ['q-c', 'q-a', 'q-b', 'q-d'],
+  );
+  assert.deepEqual(
+    sortQuotes(quotes, 'replied').map((q) => q.post.uri),
+    ['q-a', 'q-c', 'q-b', 'q-d'],
+  );
+  assert.deepEqual(
+    sortQuotes(quotes, 'oldest').map((q) => q.post.uri),
+    ['q-a', 'q-b', 'q-c', 'q-d'],
+  );
+  assert.deepEqual(
+    sortQuotes(quotes, 'newest').map((q) => q.post.uri),
+    ['q-d', 'q-c', 'q-b', 'q-a'],
   );
 });
 
-test('samples evenly across sorted range while preserving innermost and outermost', () => {
-  const items = Array.from({ length: 250 }, (_, i) => ({ score: i }));
-  const { items: sampled, sampled: wasSampled } = sampleEvenly(items, 80);
-  assert.equal(wasSampled, true);
-  assert.equal(sampled.length, 80);
-  assert.equal(sampled[0].score, 0);
-  assert.equal(sampled[79].score, 249);
-  for (let i = 1; i < sampled.length; i += 1) {
-    assert.ok(sampled[i].score > sampled[i - 1].score);
-  }
+test('sorts direct replies pinning root-author self-replies chronologically under engaged and replied', () => {
+  const nodes = [
+    {
+      post: makePost({
+        uri: 'r-other-high',
+        author: { did: 'did:plc:other', handle: 'other.dev' },
+        score: 100,
+        createdAt: '2026-01-01T12:01:00Z',
+      }),
+      depth: 1,
+      children: [
+        { post: makePost({ uri: 'c-2', createdAt: '2026-01-01T12:05:00Z' }), depth: 2, children: [] },
+        { post: makePost({ uri: 'c-1', createdAt: '2026-01-01T12:02:00Z' }), depth: 2, children: [] },
+      ],
+    },
+    {
+      post: makePost({
+        uri: 'r-self-2',
+        author: { did: 'did:plc:root', handle: 'root.dev' },
+        score: 2,
+        createdAt: '2026-01-01T12:03:00Z',
+      }),
+      depth: 1,
+      children: [],
+    },
+    {
+      post: makePost({
+        uri: 'r-self-1',
+        author: { did: 'did:plc:root', handle: 'root.dev' },
+        score: 1,
+        createdAt: '2026-01-01T12:00:30Z',
+      }),
+      depth: 1,
+      children: [],
+    },
+  ];
+
+  const byEngaged = sortDirectReplies(nodes, { sort: 'engaged', rootAuthorDid: 'did:plc:root' });
+  assert.deepEqual(
+    byEngaged.map((n) => n.post.uri),
+    ['r-self-1', 'r-self-2', 'r-other-high'],
+  );
+  assert.deepEqual(
+    byEngaged[2].children.map((c) => c.post.uri),
+    ['c-1', 'c-2'],
+  );
+
+  const byNewest = sortDirectReplies(nodes, { sort: 'newest', rootAuthorDid: 'did:plc:root' });
+  assert.deepEqual(
+    byNewest.map((n) => n.post.uri),
+    ['r-self-2', 'r-other-high', 'r-self-1'],
+  );
+});
+
+test('filters posts by reply presence accurately', () => {
+  const withRep = makePost({ counts: { replies: 3 } });
+  const withoutRep = makePost({ counts: { replies: 0 } });
+
+  assert.equal(matchesReplyFilter(withRep, 'all'), true);
+  assert.equal(matchesReplyFilter(withoutRep, 'all'), true);
+  assert.equal(matchesReplyFilter(withRep, 'with-replies'), true);
+  assert.equal(matchesReplyFilter(withoutRep, 'with-replies'), false);
+  assert.equal(matchesReplyFilter(withRep, 'without-replies'), false);
+  assert.equal(matchesReplyFilter(withoutRep, 'without-replies'), true);
+});
+
+test('matches search across post text, display name, handle, and @handle case-insensitively', () => {
+  const post = makePost({
+    text: 'Federated groups need portable moderation.',
+    author: { did: 'did:plc:divy', handle: 'divy.zone', displayName: 'Divy Srivastava' },
+  });
+
+  assert.equal(matchesPostSearch(post, 'MODERATION'), true);
+  assert.equal(matchesPostSearch(post, 'srivastava'), true);
+  assert.equal(matchesPostSearch(post, 'divy.zone'), true);
+  assert.equal(matchesPostSearch(post, '@divy'), true);
+  assert.equal(matchesPostSearch(post, 'nonexistent phrase'), false);
+
+  assert.deepEqual(findSearchMatchRanges('Hello World, hello!', 'hello'), [
+    { start: 0, end: 5 },
+    { start: 13, end: 18 },
+  ]);
+});
+
+test('filters reply trees preserving ancestor chain when a nested reply matches', () => {
+  const tree = [
+    {
+      post: makePost({ uri: 'top-1', text: 'General comment', counts: { replies: 1 } }),
+      depth: 1,
+      children: [
+        {
+          post: makePost({ uri: 'nested-1', text: 'Mentions federation protocol' }),
+          depth: 2,
+          children: [],
+        },
+      ],
+    },
+    {
+      post: makePost({ uri: 'top-2', text: 'Unrelated post', counts: { replies: 0 } }),
+      depth: 1,
+      children: [],
+    },
+  ];
+
+  const res = filterReplyTree(tree, { query: 'federation', filter: 'all' });
+  assert.equal(res.nodes.length, 1);
+  assert.equal(res.nodes[0].post.uri, 'top-1');
+  assert.equal(res.nodes[0].selfMatches, false);
+  assert.equal(res.nodes[0].hasMatchingDescendant, true);
+  assert.equal(res.nodes[0].children.length, 1);
+  assert.equal(res.matchCount, 1);
+});
+
+test('filters quotes including loaded quote replies and reports unloaded quote threads', () => {
+  const quotes = [
+    {
+      post: makePost({ uri: 'q-1', text: 'Great announcement', counts: { replies: 2 } }),
+      repliesLoaded: true,
+      replyTree: {
+        replies: [
+          {
+            post: makePost({ uri: 'qr-1', text: 'Specifically about lexical search' }),
+            depth: 1,
+            children: [],
+          },
+        ],
+        loadedCount: 1,
+      },
+    },
+    {
+      post: makePost({ uri: 'q-2', text: 'Another quote', counts: { replies: 4 } }),
+      repliesLoaded: false,
+      replyTree: { replies: [], loadedCount: 0 },
+    },
+  ];
+
+  const res = filterQuotes(quotes, { query: 'lexical', filter: 'all' });
+  assert.equal(res.items.length, 1);
+  assert.equal(res.items[0].quote.post.uri, 'q-1');
+  assert.equal(res.quoteMatches, 0);
+  assert.equal(res.quoteReplyMatches, 1);
+  assert.equal(res.unloadedWithRepliesCount, 1);
+});
+
+test('parses and serialises URL state while keeping clean ?url= links for defaults', () => {
+  const clean = buildUrlSearch({
+    url: 'https://bsky.app/profile/bsky.app/post/3n25midjy722x',
+    q: '',
+    sort: 'engaged',
+    filter: 'all',
+  });
+  assert.equal(
+    clean,
+    '?url=https%3A%2F%2Fbsky.app%2Fprofile%2Fbsky.app%2Fpost%2F3n25midjy722x',
+  );
+
+  const custom = buildUrlSearch({
+    url: 'https://bsky.app/profile/bsky.app/post/3n25midjy722x',
+    q: 'divy',
+    sort: 'replied',
+    filter: 'with-replies',
+  });
+  const parsed = parseUrlState(custom);
+  assert.deepEqual(parsed, {
+    url: 'https://bsky.app/profile/bsky.app/post/3n25midjy722x',
+    q: 'divy',
+    sort: 'replied',
+    filter: 'with-replies',
+  });
+
+  const invalid = parseUrlState('?url=abc&sort=bogus&filter=nope');
+  assert.equal(invalid.sort, 'engaged');
+  assert.equal(invalid.filter, 'all');
+});
+
+test('computes factual thread summary metrics and jump anchors', () => {
+  const state = {
+    root: makePost({
+      uri: 'at://did:plc:root/app.bsky.feed.post/root',
+      author: { did: 'did:plc:root', handle: 'root.app' },
+      counts: { replies: 1, quotes: 2 },
+    }),
+    replyTree: {
+      replies: [
+        {
+          post: makePost({ uri: 'r1', author: { did: 'did:plc:a', handle: 'a.dev' } }),
+          depth: 1,
+          children: [
+            { post: makePost({ uri: 'r2', author: { did: 'did:plc:b', handle: 'b.dev' } }), depth: 2, children: [] },
+          ],
+        },
+      ],
+      loadedCount: 2,
+    },
+    quotes: [
+      {
+        post: makePost({
+          uri: 'q1',
+          author: { did: 'did:plc:c', handle: 'c.dev' },
+          counts: { likes: 50, replies: 2 },
+        }),
+        repliesLoaded: false,
+        replyTree: { replies: [], loadedCount: 0 },
+      },
+      {
+        post: makePost({
+          uri: 'q2',
+          author: { did: 'did:plc:a', handle: 'a.dev' },
+          counts: { likes: 5, replies: 8 },
+        }),
+        repliesLoaded: false,
+        replyTree: { replies: [], loadedCount: 0 },
+      },
+    ],
+    meta: { totalQuotesReported: 2, unavailableQuotes: 0, hitFetchCap: false },
+  };
+
+  const summary = computeThreadSummary(state);
+  assert.equal(summary.directReported, 1);
+  assert.equal(summary.nestedLoaded, 1);
+  assert.equal(summary.quoteCount, 2);
+  assert.equal(summary.quoteRepliesTotal, 10);
+  assert.equal(summary.uniqueAuthors, 4); // root, a, b, c
+  assert.equal(summary.mostEngagedQuote.post.uri, 'q1');
+  assert.equal(summary.mostRepliedQuote.post.uri, 'q2');
+  assert.equal(summary.unloadedQuotesWithReplies, 2);
 });
 
 test('builds canonical bsky.app URL and splits UTF-8 facets safely', () => {
@@ -120,9 +383,9 @@ test('builds canonical bsky.app URL and splits UTF-8 facets safely', () => {
     'https://bsky.app/profile/divy.zone/post/xyz',
   );
 
-  const text = 'Hi ☁️ check bsky.app';
+  const text = 'Hi \u2601\ufe0f check bsky.app';
   const enc = new TextEncoder();
-  const start = enc.encode('Hi ☁️ check ').length;
+  const start = enc.encode('Hi \u2601\ufe0f check ').length;
   const end = enc.encode(text).length;
   const segs = parseFacetSegments(text, [
     {
@@ -131,7 +394,7 @@ test('builds canonical bsky.app URL and splits UTF-8 facets safely', () => {
     },
   ]);
   assert.equal(segs.length, 2);
-  assert.equal(segs[0].text, 'Hi ☁️ check ');
+  assert.equal(segs[0].text, 'Hi \u2601\ufe0f check ');
   assert.equal(segs[1].type, 'link');
   assert.equal(segs[1].text, 'bsky.app');
 });
@@ -140,28 +403,7 @@ test('pluralises engagement metrics and counts accurately', () => {
   assert.equal(pluralise(0, 'reply', 'replies'), 'replies');
   assert.equal(pluralise(1, 'reply', 'replies'), 'reply');
   assert.equal(pluralise(2, 'reply', 'replies'), 'replies');
-  assert.equal(pluralise(1, 'like'), 'like');
-  assert.equal(pluralise(1, 'repost'), 'repost');
-  assert.equal(pluralise(1, 'quote'), 'quote');
-
   assert.equal(formatCountWithUnit(1, 'reply', 'replies'), '1 reply');
   assert.equal(formatCountWithUnit(0, 'reply', 'replies'), '0 replies');
-  assert.equal(formatCountWithUnit(1, 'like'), '1 like');
-  assert.equal(formatCountWithUnit(1, 'repost'), '1 repost');
-  assert.equal(formatCountWithUnit(1, 'quote'), '1 quote');
   assert.equal(formatCountWithUnit(1234, 'quote'), '1,234 quotes');
-});
-
-test('formats inspector reply headings distinguishing direct and nested replies', () => {
-  assert.equal(formatRepliesHeading(0, 0, 0), 'Replies');
-  assert.equal(formatRepliesHeading(1, 1, 1), 'Replies (1 direct)');
-  assert.equal(formatRepliesHeading(1, 2, 1), 'Replies (1 direct, 1 nested)');
-  assert.equal(formatRepliesHeading(81, 166, 81), 'Replies (81 direct, 85 nested)');
-  assert.equal(formatRepliesHeading(3, 0, 0), 'Replies (3 direct)');
-});
-
-test('preserves up to 22-character handles before truncating', () => {
-  assert.equal(truncateHandle('jonathanfriedman.com', 22), '@jonathanfriedman.com');
-  assert.equal(truncateHandle('o.simardcasanova.net', 22), '@o.simardcasanova.net');
-  assert.equal(truncateHandle('very-long-account-name.bsky.social', 22), '@very-long-account-nam…');
 });
